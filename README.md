@@ -16,6 +16,9 @@ The prepared dataset is public:
 4,000 steps); mid-training metrics (250 images per source) are in
 [`results/finetuned_step1236_l4/`](results/finetuned_step1236_l4/) and
 [docs/gpu-plan.md](docs/gpu-plan.md). Further sessions are planned there.
+The follow-on workstreams (label cleaning, fairer eval, a public leaderboard,
+full lines and pages, and a Mac GGUF / HF demo) are in
+[docs/roadmap.md](docs/roadmap.md).
 
 ## Zero-shot baseline (CPU, 100 test images per source)
 
