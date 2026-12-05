@@ -1,0 +1,11 @@
+# CPU: data prep, zero-shot on small samples, evaluation, tests.
+# Install a CPU build of torch first: pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+transformers>=4.57
+accelerate
+peft
+datasets
+pillow
+sacrebleu
+rapidfuzz
+huggingface_hub
+pytest
