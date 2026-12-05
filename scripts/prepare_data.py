@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Download, normalize and split the sources into JSONL manifests + PNG files.
 
-    # a CPU sample on the box (a few MB, nothing committed)
+    # a CPU sample on a local machine (a few MB, nothing committed)
     python scripts/prepare_data.py --out data/sample --limit 100 --splits test
     # the full training set on the Colab runtime
     python scripts/prepare_data.py --out /content/data --crohme-zip /content/CROHME23.zip \

@@ -1,7 +1,7 @@
 #!/bin/bash
 # One Colab GPU session, with no Hugging Face token: the data comes from the
 # public dataset repo, checkpoints stay on the runtime and are moved to and
-# from the box with scripts/colab_transfer.py (over the runtime's HTTP
+# from a local machine with scripts/colab_transfer.py (over the runtime's HTTP
 # interface), so nothing secret needs to be on the runtime.
 #
 #   export DEADLINE_TS=$(( $(date +%s) + 35*60 ))   # training stops and saves here
