@@ -1,0 +1,54 @@
+{
+  "dataset": "linzialessandro/math-ocr-data",
+  "split": "test",
+  "samples": [
+    {
+      "id": "mathwriting-test-cd94f40f36b072d2",
+      "source": "mathwriting",
+      "source_label": "MathWriting",
+      "image": "samples/mathwriting-test-cd94f40f36b072d2.png",
+      "latex": "\\lambda=\\frac{ln2}{t_{1/2}}",
+      "latex_norm": "\\lambda = \\frac { l n 2 } { t _ { 1 / 2 } }"
+    },
+    {
+      "id": "mathwriting-test-079f44a452590408",
+      "source": "mathwriting",
+      "source_label": "MathWriting",
+      "image": "samples/mathwriting-test-079f44a452590408.png",
+      "latex": "d=\\sqrt{e}=2R",
+      "latex_norm": "d = \\sqrt { e } = 2 R"
+    },
+    {
+      "id": "crohme2023-test-form_207_E1649",
+      "source": "crohme2023",
+      "source_label": "CROHME 2023",
+      "image": "samples/crohme2023-test-form_207_E1649.png",
+      "latex": "x \\lt \\frac{1}{\\sqrt{a}}",
+      "latex_norm": "x < \\frac { 1 } { \\sqrt { a } }"
+    },
+    {
+      "id": "crohme2023-test-form_5_214_E1068",
+      "source": "crohme2023",
+      "source_label": "CROHME 2023",
+      "image": "samples/crohme2023-test-form_5_214_E1068.png",
+      "latex": "\\pm\\sqrt{p}",
+      "latex_norm": "\\pm \\sqrt { p }"
+    },
+    {
+      "id": "im2latex-test-15e2324820",
+      "source": "im2latex",
+      "source_label": "IM2LATEX-100K",
+      "image": "samples/im2latex-test-15e2324820.png",
+      "latex": "\\omega \\equiv 2 \\sqrt { h _ { \\alpha } \\, h _ { \\beta } }",
+      "latex_norm": "\\omega \\equiv 2 \\sqrt { h _ { \\alpha } h _ { \\beta } }"
+    },
+    {
+      "id": "im2latex-test-57d652e7cf",
+      "source": "im2latex",
+      "source_label": "IM2LATEX-100K",
+      "image": "samples/im2latex-test-57d652e7cf.png",
+      "latex": "\\beta = { \\frac { 3 } { \\pi | { \\cal D } - 2 5 | } }",
+      "latex_norm": "\\beta = \\frac { 3 } { \\pi | \\mathcal { D } - 2 5 | }"
+    }
+  ]
+}

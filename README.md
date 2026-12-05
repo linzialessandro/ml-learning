@@ -1,100 +1,44 @@
 # ml-learning
 
-Using Colab GPU compute on public data: fine-tuning a small vision-language
-model to turn handwritten math into LaTeX.
+A photo of handwritten math, back as LaTeX — a small open vision-language
+model, trained on public data with free Colab compute.
 
-**Goal.** Take a photo or scan of a formula (a blackboard, a notebook page, a
-printed book) and get LaTeX back, from a model small enough to run on a
-laptop. The training data is public, the code is MIT, and every number in
-this README comes from a script in this repository.
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Dataset](https://img.shields.io/badge/Hugging%20Face-math--ocr--data-ffcc00?logo=huggingface&logoColor=white)](https://huggingface.co/datasets/linzialessandro/math-ocr-data)
 
-**Status.** Phase 1 is done: data pipeline, metrics, training and evaluation
-scripts, all tested on CPU, plus a zero-shot baseline on 400 test images.
-The prepared dataset is public:
-[`linzialessandro/math-ocr-data`](https://huggingface.co/datasets/linzialessandro/math-ocr-data)
-(CC BY-NC-SA 4.0, see its card). Session 1 has been run on an L4 (1,236 of
-4,000 steps); mid-training metrics (250 images per source) are in
-[`results/finetuned_step1236_l4/`](results/finetuned_step1236_l4/) and
-[docs/gpu-plan.md](docs/gpu-plan.md). Further sessions are planned there.
-The follow-on workstreams (label cleaning, fairer eval, a public leaderboard,
-full lines and pages, and a Mac GGUF / HF demo) are in
-[docs/roadmap.md](docs/roadmap.md).
+<p align="center">
+  <img src="docs/assets/hero.png" alt="Six test formulas from the public dataset (MathWriting, CROHME 2023, IM2LATEX-100K) shown next to their gold LaTeX labels." width="100%">
+</p>
 
-## Zero-shot baseline (CPU, 100 test images per source)
+<p align="center"><sub>Six held-out test images from <a href="https://huggingface.co/datasets/linzialessandro/math-ocr-data">linzialessandro/math-ocr-data</a>, with the gold LaTeX under each one. The strip is built by <code>scripts/make_hero.py</code>.</sub></p>
 
-| Test set | Qwen3-VL-2B exact | Qwen3-VL-2B CER | Qwen3-VL-2B compile | pix2tex exact | pix2tex CER | Qwen s/img |
-|---|---:|---:|---:|---:|---:|---:|
-| MathWriting (handwritten, digital ink) | 32% | 0.392 | 99% | 0% | 7.00 | 1.0 |
-| CROHME 2019 test (handwritten) | 53% | 0.164 | 99% | 0% | 6.86 | 1.8 |
-| CROHME 2023 test (handwritten, incl. scans) | 55% | 0.153 | 99% | 0% | 3.08 | 1.2 |
-| IM2LATEX-100K test (printed) | 52% | 0.081 | 100% | 49% | 0.11 | 1.6 |
+The training set, the code, and (once the eval is in) the model card are
+public. Every number below comes from a script in this repository.
 
-With 100 images per set, a percentage is good to about ±10 points (95%).
-Qwen3-VL-2B already reads handwriting reasonably without any training; most
-of its MathWriting errors are look-alike symbols (`\rho`/`p`, `\Delta`/`\triangle`)
-and a few runaway outputs (a hundred `$` signs), which a fine-tune should
-remove. pix2tex was trained on printed formulas only: on printed input it is
-level with Qwen3-VL-2B at 1/80 of the size, and on handwriting it fails, as
-expected. The fine-tuning target is the handwriting rows.
+## Results
 
-*Exact match* is on normalized LaTeX (below). *CER* is the character edit
-distance divided by the reference length. *Compile* is the share of
-outputs that pdflatex accepts inside `\[ ... \]`. Seconds per image are on
-an 8-core Xeon CPU, batch 4. Reproduce with `bash run_baseline.sh` after
-`prepare_data.py` (see Quickstart).
+Normalized exact match, **zero-shot**, 100 test images per source, CPU.
+With 100 images, a percentage is good to about ±10 points (95%).
 
-## Choices
+| Model | MathWriting | CROHME 2019 | CROHME 2023 | IM2LATEX-100K |
+|---|---:|---:|---:|---:|
+| [Qwen3-VL-2B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct) (zero-shot) | 32% | 53% | 55% | 52% |
+| [pix2tex](https://github.com/lukas-blecher/LaTeX-OCR) (zero-shot) | 0% | 0% | 0% | 49% |
+| Fine-tuned Qwen3-VL-2B (v1) | coming | coming | coming | coming |
 
-**Base model: [Qwen3-VL-2B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct).**
+MathWriting and CROHME are handwritten; IM2LATEX-100K is printed. pix2tex
+was trained on printed formulas only, so the handwriting zeros are expected.
+The base 2B model already reads handwriting reasonably; a fine-tune should
+cut look-alike-symbol errors (`\rho`/`p`, `\Delta`/`\triangle`) and the
+occasional runaway output. CER, BLEU-4, compile rate, and seconds per image
+are in [`results/`](results/). Reproduce with `bash run_baseline.sh` after
+the quickstart.
 
-| Model | Params | License | Notes |
-|---|---:|---|---|
-| **Qwen3-VL-2B-Instruct** | 2.1B | Apache-2.0 | strongest small Qwen VLM; Unsloth vision fine-tuning support (its Qwen3-VL notebook trains on a LaTeX OCR set); official GGUF for llama.cpp |
-| Qwen3-VL-4B-Instruct | 4.4B | Apache-2.0 | the step up if 2B plateaus; ~2× the GPU time |
-| Qwen2.5-VL-3B-Instruct | 3.8B | Qwen Research (non-commercial) | older and more restrictive than Qwen3-VL-2B |
-| Qwen2-VL-2B-Instruct | 2.2B | Apache-2.0 | superseded by Qwen3-VL-2B |
-| SmolVLM2-2.2B / SmolVLM-256M | 2.2B / 0.26B | Apache-2.0 | weaker OCR; the 256M one is a possible tiny distillation target later |
-
-Specialist baselines for comparison:
-[pix2tex / LaTeX-OCR](https://github.com/lukas-blecher/LaTeX-OCR) (MIT,
-~25M params, printed formulas; run here on CPU) and
-[TexTeller](https://github.com/OleehyO/TexTeller) (Apache-2.0, ~300M,
-printed and handwritten; planned for the GPU eval).
-
-**Data:** MathWriting + CROHME (handwriting, CC BY-NC-SA) and IM2LATEX-100K
-(printed, CC0). HME100K, the one set of real phone photos, has no license
-and is left out. Details and the reasoning about the model license in
-[docs/datasets.md](docs/datasets.md).
-
-**Normalization** ([mathocr/normalize.py](mathocr/normalize.py)). The three
-sources write LaTeX differently (`\frac { d } { d t }` against
-`\frac{d}{dt}`, `\[...\]` wrappers, `{\bf C}` against `\mathbf{C}`). Before
-scoring, both reference and prediction go through the same normalizer,
-which removes what a pen cannot show (spacing, `\left`/`\right`, `\mathrm`,
-redundant braces) and canonicalizes synonyms, so a correct answer in any
-house style counts as correct. Training targets use the normalized form,
-so the model learns one convention.
-
-## Layout
-
-```
-mathocr/            library: normalize, metrics, data loaders, prompt, remote zip
-scripts/
-  prepare_data.py   download + normalize + split, dedup train against tests
-  predict.py        VLM inference (base or + LoRA adapter), resumable, CPU or GPU
-  predict_pix2tex.py  specialist baseline
-  evaluate.py       exact match, CER, token edit rate, BLEU-4, compile rate
-  train.py          LoRA fine-tune; local checkpoints, resume, deadline stop, fp16 (T4) / bf16 (L4)
-  hub_data.py       prepared data to/from a Hub dataset repo (pull is anonymous)
-  colab_transfer.py move a checkpoint between a Colab runtime and this machine, no HF token
-  mock_colab_server.py, bench_transfer.py  local stand-in for the runtime, and its benchmark
-colab/              session.sh (one GPU session), ckpt_pack.py (runtime side of the transfer),
-                    watchdog.py (self-unassign backstop)
-notebooks/          math_ocr_colab.ipynb (the same steps by hand)
-docs/               datasets.md, gpu-plan.md
-results/            metrics.json files (predictions are not committed)
-tests/              pytest: normalizer, metrics, data round trip, checkpoint transfer
-```
+v1 LoRA training on Colab is in progress. Session 1 reached 1,236 of 4,000
+steps on an L4; mid-training metrics on 250 images per source are in
+[`results/finetuned_step1236_l4/`](results/finetuned_step1236_l4/). This
+table will be updated with the official fine-tuned v1 numbers when the
+held-out eval is done — no placeholders are filled in ahead of that.
 
 ## Quickstart (CPU)
 
@@ -103,18 +47,108 @@ python -m venv .venv && source .venv/bin/activate
 pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements-cpu.txt
 pytest -q
-# 100 test images per source (a few MB; CROHME is read from Zenodo by HTTP range requests)
+# 100 test images per source (a few MB; CROHME is read from Zenodo by HTTP range)
 python scripts/prepare_data.py --out data/sample --limit 100 --splits test
 python scripts/predict.py --data data/sample --out results/zero_shot_qwen3vl2b_cpu --limit 100 --batch-size 4
 python scripts/evaluate.py results/zero_shot_qwen3vl2b_cpu
 ```
 
-The first CROHME read lists the 363k-member archive once (~80 s) and caches
-the index under `data/cache/`.
+The prepared 105k-example set is also on the Hub, so you can skip the
+source downloads:
+
+```bash
+python scripts/hub_data.py pull --dir data/full --repo linzialessandro/math-ocr-data --only im2latex_test
+```
+
+## How it works
+
+- **Model.** [Qwen3-VL-2B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct)
+  (2.1B, Apache-2.0), fine-tuned with LoRA (Unsloth on Colab). Official GGUF
+  + mmproj weights exist for the base model; a Mac / llama.cpp export is
+  planned after the merge.
+- **Data.** 63,700 training images from MathWriting, CROHME, and
+  IM2LATEX-100K, plus 23,448 val and 17,930 test. Prepared by
+  `scripts/prepare_data.py`, hosted at
+  [linzialessandro/math-ocr-data](https://huggingface.co/datasets/linzialessandro/math-ocr-data).
+  HME100K is left out (no license, and it is children's handwriting).
+  Train rows whose normalized formula appears in any test set are dropped;
+  train/test overlap is 0.
+- **Normalization.** The three sources write LaTeX differently. Before
+  scoring, [mathocr/normalize.py](mathocr/normalize.py) strips what a pen
+  cannot show (spacing, `\left`/`\right`, font wrappers) and canonicalizes
+  synonyms, so a correct answer in any house style counts. Training targets
+  use that form.
+- **Compute.** Fine-tuning is budgeted at about **20 Google Colab compute
+  units** (a T4 or L4), enough for one epoch on the 63,700-example mix.
+  Data prep and packing run on CPU, not on a GPU. Session plans are in
+  [docs/gpu-plan.md](docs/gpu-plan.md).
+
+## Roadmap
+
+Fairer eval (a render check, not only exact match), a public leaderboard,
+full lines and pages, and a Mac GGUF / HF Space demo: see
+[docs/roadmap.md](docs/roadmap.md).
+
+## Limitations
+
+- The published scores are **zero-shot**, on 100 images per source
+  (±10 points). There is no fine-tuned number in this README yet.
+- The handwriting data is digital ink or paper scans, not phone photos of
+  notebooks. A model trained here may do worse on camera photos.
+- Exact match is strict. Two strings that render the same formula can still
+  score as wrong; a render-check metric is on the roadmap.
+- A published model trained on this data will be **CC BY-NC-SA 4.0**
+  (non-commercial). The code stays MIT.
 
 ## License
 
-Code: MIT ([LICENSE](LICENSE)). The repository contains no dataset files; the
-prepared data is on the Hub (link above) under CC BY-NC-SA 4.0.
-Models trained here will carry CC BY-NC-SA 4.0 because of the handwriting
-data (see [docs/datasets.md](docs/datasets.md)).
+- **Code:** MIT ([LICENSE](LICENSE)). This repository does not ship the
+  images.
+- **Data and any model trained on it:** [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/),
+  because MathWriting is CC BY-NC-SA 4.0 and CROHME is CC BY-NC-SA 3.0.
+  IM2LATEX-100K is CC0; the combination follows the stricter license.
+  Details in [docs/datasets.md](docs/datasets.md).
+
+## Citation
+
+If you use the code or the prepared dataset, please cite the original
+sources (and this repository if useful):
+
+```bibtex
+@misc{linzi2026mllearning,
+  title        = {ml-learning: handwritten math to LaTeX},
+  author       = {Linzi, Alessandro},
+  year         = {2026},
+  howpublished = {\url{https://github.com/linzialessandro/ml-learning}}
+}
+
+@inproceedings{gervais2025mathwriting,
+  title     = {MathWriting: A Dataset For Handwritten Mathematical Expression Recognition},
+  author    = {Gervais, Philippe and Fadeeva, Anastasiia and Maksai, Andrii},
+  booktitle = {Proceedings of the 31st ACM SIGKDD Conference on Knowledge Discovery and Data Mining},
+  year      = {2025},
+  note      = {arXiv:2404.10690}
+}
+
+@dataset{xie2023crohme,
+  title     = {ICDAR 2023 CROHME: Competition on Recognition of Handwritten Mathematical Expressions},
+  author    = {Xie, Yejing and Mouch{\`e}re, Harold and Simistira Liwicki, Foteini and Rakesh, Sumit and Saini, Rajkumar and Nakagawa, Masaki and Nguyen, Cuong Tuan and Truong, Thanh-Nghia},
+  year      = {2023},
+  publisher = {Zenodo},
+  doi       = {10.5281/zenodo.8428035}
+}
+
+@inproceedings{deng2017image,
+  title     = {Image-to-Markup Generation with Coarse-to-Fine Attention},
+  author    = {Deng, Yuntian and Kanervisto, Anssi and Ling, Jeffrey and Rush, Alexander M.},
+  booktitle = {Proceedings of the 34th International Conference on Machine Learning},
+  year      = {2017}
+}
+```
+
+## Acknowledgements
+
+MathWriting (Google Research), the CROHME organizers and contributors, and
+the IM2LATEX-100K authors. The base model is Qwen3-VL-2B-Instruct (Qwen
+team, Apache-2.0). Training runs on Google Colab. pix2tex (Blecher) is the
+printed-formula baseline; TexTeller is planned for the GPU eval.
