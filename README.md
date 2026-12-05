@@ -12,8 +12,10 @@ this README comes from a script in this repository.
 scripts, all tested on CPU, plus a zero-shot baseline on 400 test images.
 The prepared dataset is public:
 [`linzialessandro/math-ocr-data`](https://huggingface.co/datasets/linzialessandro/math-ocr-data)
-(CC BY-NC-SA 4.0, see its card). No GPU has been used yet; the GPU sessions
-are planned in [docs/gpu-plan.md](docs/gpu-plan.md).
+(CC BY-NC-SA 4.0, see its card). Session 1 has been run on an L4 (1,236 of
+4,000 steps); mid-training metrics (250 images per source) are in
+[`results/finetuned_step1236_l4/`](results/finetuned_step1236_l4/) and
+[docs/gpu-plan.md](docs/gpu-plan.md). Further sessions are planned there.
 
 ## Zero-shot baseline (CPU, 100 test images per source)
 

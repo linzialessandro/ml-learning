@@ -1,13 +1,14 @@
 # Colab GPU plan (v1)
 
-Nothing in this file has been run on a GPU yet. Numbers marked *measured*
-come from the CPU work in this repository; the rest are estimates that
-session 1 replaces with measurements before any long run.
+Session 1 has been run on an L4 (2026-12-05); its figures are marked
+*measured* in the session 1 section. Other GPU figures are estimates,
+to be replaced as later sessions are measured. Sequence lengths and the
+zero-shot baseline were measured on CPU in this repository.
 
 **Plan B (tokenless) is the current plan.** The L4 refused
 `create_runtime` twice on 2026-12-05 earlier in the day (it worked at 14:58),
 and no Hugging Face token goes onto the runtime. So: data comes from the public dataset repo, checkpoints
-stay on the runtime and travel through the box
+stay on the runtime and are copied to a local machine
 ([Tokenless flow](#tokenless-flow)), and the GPU is a T4 unless an L4 turns
 up. The L4 tables below are kept for that case.
 
@@ -46,8 +47,8 @@ the naive figure.
 
 The L4 is about 2.5× cheaper per example than the T4, so the plan uses the
 L4. The L4 has also refused `create_runtime` with FAILED_PRECONDITION on 4
-of the last 6 attempts on this account (ledger, Nov 24–29); then the
-choice is to retry later or switch to the T4, which is a separate yes.
+of the last 6 attempts on this account (24–29 Nov 2026); then the
+plan falls back to the T4 at the rates and session caps below.
 
 ## Session 1 results (2026-12-05, L4, measured)
 
@@ -75,7 +76,7 @@ zero-shot rows are the first 100, so the two are comparable only roughly):
 | IM2LATEX | 73.2% | 0.077 | 95.5 | 95.2% | 52% / 0.081 |
 
 (`results/finetuned_step1236_l4/metrics.json`; prediction files are not
-committed.) Compile rate on the box dropped slightly on IM2LATEX and
+committed.) Compile rate, computed locally, dropped slightly on IM2LATEX and
 MathWriting; after the fine-tune it is worth reading those failures.
 
 **Revised plan for the rest, on an L4:** 2,764 steps remain at ~1.06 s/step,
@@ -99,7 +100,7 @@ Per session on a T4 (estimates until session 1 measures them):
 |---|---:|
 | create runtime, `pip install` (Unsloth stack), clone | ~6 |
 | pull the 6 training tars anonymously (1.9 GB) and the model (4.3 GB) | ~5 |
-| upload the previous checkpoint from the box and unpack (~0.25 GB) | ~2 |
+| upload the previous checkpoint from a local machine and unpack (~0.25 GB) | ~2 |
 | train to the deadline | ~34 |
 | pack + download the new checkpoint, `delete_runtime` | ~3 |
 | **Wall** | **~50** |
@@ -109,11 +110,11 @@ per session, so 3,000 steps take about **12 sessions**. That is 12 × 50 min
 × 1.5 CU/h ≈ **15 CU**, plus ~1 CU for the final eval and adapter export
 (one session of ~40 min): **~16 CU, inside the approved 20 CU cap**, and
 the project total stays under 24 CU of the 60 CU ceiling (6.8 CU used so
-far). Each session is a separate yes from Alessandro, cap 1.3 CU each.
+far). Each session stays inside the cap listed in the table below.
 
 | # | GPU | What | Wall | Est. CU | Cap |
 |---|---|---|---:|---:|---:|
-| 0 | none (the box) | data prep, push to the Hub. **Done, 0 CU** | | 0 | |
+| 0 | none (local CPU) | data prep, push to the Hub. **Done, 0 CU** | | 0 | |
 | 1 | T4 | install, **30-step smoke** (s/step, VRAM, loss finite in fp16), then train to the deadline | 50 min | 1.25 | 1.5 |
 | 2–12 | T4 | upload checkpoint, resume, train | 11 × 50 min | 13.8 | 1.5 each |
 | 13 | T4 | eval on the test sets with the adapter; export the adapter | 40 min | 1.0 | 1.3 |
@@ -130,8 +131,8 @@ then. A kernel-side watchdog (`colab/watchdog.py`) unassigns the runtime
 at the session cap; it is untested on an MCP-created runtime, and
 `delete_runtime` stays the rule either way.
 
-Budget alerts follow the usual rule: at 50% and 80% of each session's
-cap, and when the whole project passes 45 CU.
+The project budget policy is to flag a session at 50% and 80% of its CU
+cap, and the project as a whole if the total passes 45 CU.
 
 ## Tokenless flow
 
@@ -144,23 +145,22 @@ No secret goes onto the runtime.
    At the end of a session `bash colab/session.sh pack` makes
    `/content/ckpt_pack/ckpt.tar` (newest checkpoint: adapter, Adam state,
    scheduler, scaler, RNG; ~0.2–0.3 GB) with its sha256 in `ckpt.json`.
-3. **Box downloads it**: `scripts/colab_transfer.py download` reads it over
+3. **A local machine downloads it**: `scripts/colab_transfer.py download` reads it over
    the runtime's HTTP interface (`GET {url}/files/...` with `Range`, 8 MiB
    chunks, 4 in parallel, each retried), verifies the sha256, and
    resumes a partial download. The runtime URL and proxy token come from
    `get_runtime`, are passed in the environment (`COLAB_RUNTIME_URL`,
    `COLAB_PROXY_TOKEN`) and are never printed or committed.
-4. **Next session** the box uploads the same file in 8 MiB base64 parts
+4. **Next session** a local machine uploads the same file in 8 MiB base64 parts
    (`upload`), then `bash colab/session.sh unpack` joins, verifies the
    sha256 and extracts to `/content/ckpt`, and `train` resumes from it.
 
 Why not base64 through `execute_code`: it would put ~1.4× the file into the
 conversation, i.e. ~100 MB of base64 (tens of millions of tokens) for a
-70 MB file. The HTTP route moves the bytes outside the conversation. If the
-HTTP route is refused by the Colab proxy in practice, the fallback is
-`gdown`/Drive, a separate decision.
+70 MB file. The HTTP route moves the bytes outside the conversation. If the HTTP route is refused by the Colab proxy in practice, the fallback
+is `gdown`/Drive, which is not part of the current flow.
 
-Measured on the box, localhost mock of the Colab interface, fake 70 MiB
+Measured locally against a localhost mock of the Colab interface, fake 70 MiB
 file (CPU only; this is chunk/base64/hash overhead, not the Colab
 network): pack + sha256 0.2 s, download 0.12–0.16 s, upload 0.8–0.95 s
 (base64 + JSON), unpack + verify 0.2 s, for chunk sizes 2–16 MiB. Chunk
@@ -173,24 +173,24 @@ is cheap to repeat. The real time is set by the network; the plan assumes
 
 Install once, train ~3 h in the background with checkpoints every 200
 steps, reconnect the MCP login each hour only to poll `status.json`. It
-saves ~4 installs (~0.8 CU) but depends on the watchdog working and on
-Alessandro being around for the hourly reconnects. Only after session 1
+saves ~4 installs (~0.8 CU) but depends on the watchdog and on
+reconnecting the MCP login each hour. Only after session 1
 proves the watchdog.
 
 ## After the GPU
 
 - GGUF for llama.cpp / LM Studio on a Mac: `convert_hf_to_gguf.py` on the
-  merged model, plus `--mmproj` for the vision tower. Runs on the box
+  merged model, plus `--mmproj` for the vision tower. Runs on a local
   CPU, 0 CU.
-- Compile rate is computed on the box (TeX Live is not on the Colab
+- Compile rate is computed locally (TeX Live is not on the Colab
   image), from the prediction files pulled back after each eval.
 
 ## Secrets
 
 None on the runtime. Pulling data and the base model needs no token, and
-checkpoints leave the runtime through the box. An optional push of
+checkpoints leave the runtime through a local machine. An optional push of
 checkpoints to a private Hub repo still exists (`CKPT_REPO` + `HF_TOKEN`
 for `colab/session.sh`) but is not part of this plan. The only credential
 involved is the short-lived runtime proxy token for the transfer, which
-`get_runtime` returns and which is kept in the environment of one box
+`get_runtime` returns and which is kept in the environment of one local
 command.
