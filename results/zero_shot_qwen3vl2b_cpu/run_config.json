@@ -1,0 +1,15 @@
+{
+ "data": "data/sample",
+ "out": "results/zero_shot_qwen3vl2b_cpu",
+ "model": "Qwen/Qwen3-VL-2B-Instruct",
+ "adapter": null,
+ "split": "test",
+ "sources": null,
+ "limit": 100,
+ "max_new_tokens": 256,
+ "batch_size": 4,
+ "device": "cpu",
+ "dtype": "bf16",
+ "threads": 8,
+ "torch": "2.15.0+cpu"
+}

@@ -1,0 +1,12 @@
+data/
+results/**/*.jsonl
+!results/**/metrics.json
+ckpt/
+scratch/
+*.log
+.venv*/
+__pycache__/
+*.tar
+*.gguf
+*.safetensors
+!results/**/table.md

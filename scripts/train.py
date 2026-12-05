@@ -1,0 +1,304 @@
+#!/usr/bin/env python3
+"""LoRA fine-tune of a Qwen3-VL model on image -> LaTeX pairs.
+
+Colab (L4, bf16):
+    python scripts/train.py --data /content/data --out /content/ckpt \
+        --mix mathwriting=60000 crohme2019=all im2latex=30000 \
+        --max-steps 3000 --save-steps 250 --hub-repo <user>/<private-ckpt-repo> \
+        --deadline-ts $(( $(date +%s) + 45*60 )) --unsloth
+CPU smoke test (tiny random model, two steps):
+    python scripts/train.py --data data/sample --split test --out /tmp/ckpt \
+        --model trl-internal-testing/tiny-Qwen3VLForConditionalGeneration --max-steps 2 --cpu
+
+Design for a runtime that can disappear:
+- checkpoints every --save-steps in --out, and pushed to a PRIVATE Hub repo
+  (hub_strategy="checkpoint" keeps ``last-checkpoint/`` up to date there);
+- on start it resumes from the newest local checkpoint, else from the Hub's
+  ``last-checkpoint`` if --hub-repo is set, so a new session continues
+  instead of starting over;
+- --deadline-ts stops training cleanly (save + push) before a session cap;
+- progress goes to ``<out>/status.json`` so a poller can read one small file.
+The loss covers the answer tokens only (the prompt and image are masked).
+The Hub token is read from the HF_TOKEN environment variable and never printed.
+"""
+import argparse
+import glob
+import json
+import os
+import random
+import sys
+import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from mathocr.prompt import messages, prepare_image  # noqa: E402
+
+
+def status(out, **k):
+    k["ts"] = time.time()
+    tmp = os.path.join(out, "status.json.tmp")
+    with open(tmp, "w") as f:
+        json.dump(k, f, indent=1, default=str)
+    os.replace(tmp, os.path.join(out, "status.json"))
+    print("STATUS", json.dumps(k, default=str), flush=True)
+
+
+def load_mix(data, split, mix, seed):
+    """mix: ["mathwriting=60000", "crohme2019=all", ...]. Returns shuffled records."""
+    rng = random.Random(seed)
+    recs = []
+    for spec in mix:
+        src, _, n = spec.partition("=")
+        path = os.path.join(data, f"{src}_{split}.jsonl")
+        if not os.path.exists(path):
+            raise FileNotFoundError(path)
+        rows = [json.loads(l) for l in open(path)]
+        rng.shuffle(rows)
+        if n and n != "all":
+            k = int(n)
+            rows = rows if k <= len(rows) else rows * (k // len(rows)) + rows[: k % len(rows)]
+            rows = rows[:k]
+        recs += rows
+    rng.shuffle(recs)
+    return recs
+
+
+class Pairs:
+    """Lazy dataset: images are opened only when a batch needs them."""
+
+    def __init__(self, data, recs, target="latex_norm"):
+        self.data, self.recs, self.target = data, recs, target
+
+    def __len__(self):
+        return len(self.recs)
+
+    def __getitem__(self, i):
+        r = self.recs[i]
+        return {"image": os.path.join(self.data, r["image"]), "latex": r[self.target]}
+
+
+def augment(img, rng):
+    """Cheap 'phone photo' noise: small rotation, paper tint, blur, JPEG.
+    None of the public sets with a usable license are camera photos, so this
+    is the only bridge to a picture of a notebook page."""
+    import io
+    from PIL import Image, ImageFilter
+    if rng.random() < 0.5:
+        img = img.rotate(rng.uniform(-3, 3), resample=Image.BICUBIC, expand=True,
+                         fillcolor=(255, 255, 255))
+    if rng.random() < 0.5:
+        tint = tuple(rng.randint(225, 255) for _ in range(3))
+        bg = Image.new("RGB", img.size, tint)
+        img = Image.composite(img, bg, img.convert("L").point(lambda p: 255 if p < 200 else 0))
+    if rng.random() < 0.3:
+        img = img.filter(ImageFilter.GaussianBlur(rng.uniform(0.3, 1.0)))
+    if rng.random() < 0.3:
+        buf = io.BytesIO()
+        img.save(buf, "JPEG", quality=rng.randint(40, 85))
+        img = Image.open(io.BytesIO(buf.getvalue())).convert("RGB")
+    return img
+
+
+class Collator:
+    """Chat template with the image, labels only on the assistant answer."""
+
+    def __init__(self, processor, max_len=1024, augment_p=0.0, seed=0):
+        self.p, self.max_len, self.augment_p = processor, max_len, augment_p
+        self.rng = random.Random(seed)
+        tok = processor.tokenizer
+        self.start = tok.encode("<|im_start|>assistant\n", add_special_tokens=False)
+        self.pad = tok.pad_token_id
+
+    def __call__(self, batch):
+        import torch
+        from PIL import Image
+
+        imgs = [prepare_image(Image.open(b["image"])) for b in batch]
+        if self.augment_p:
+            imgs = [augment(im, self.rng) if self.rng.random() < self.augment_p else im for im in imgs]
+        msgs = [messages(im, b["latex"]) for im, b in zip(imgs, batch)]
+        enc = self.p.apply_chat_template(msgs, tokenize=True, return_dict=True,
+                                         return_tensors="pt", padding=True)
+        ids = enc["input_ids"]
+        labels = torch.full_like(ids, -100)
+        s = self.start
+        for row in range(ids.shape[0]):
+            seq = ids[row].tolist()
+            pos = None
+            for j in range(len(seq) - len(s), -1, -1):  # last assistant turn
+                if seq[j:j + len(s)] == s:
+                    pos = j + len(s)
+                    break
+            if pos is not None:
+                labels[row, pos:] = ids[row, pos:]
+        labels[ids == self.pad] = -100
+        if "attention_mask" in enc:
+            labels[enc["attention_mask"] == 0] = -100
+        enc["labels"] = labels
+        return enc
+
+
+def latest_checkpoint(out):
+    cks = sorted(glob.glob(os.path.join(out, "checkpoint-*")),
+                 key=lambda p: int(p.rsplit("-", 1)[-1]))
+    return cks[-1] if cks else None
+
+
+def pull_hub_checkpoint(repo, out):
+    """Fetch last-checkpoint/ from the private Hub repo into out/checkpoint-<step>."""
+    from huggingface_hub import snapshot_download
+    try:
+        d = snapshot_download(repo, allow_patterns=["last-checkpoint/*"],
+                              local_dir=os.path.join(out, "_hub"))
+    except Exception as e:  # repo missing on the first session
+        print("no hub checkpoint:", type(e).__name__, flush=True)
+        return None
+    src = os.path.join(d, "last-checkpoint")
+    st = os.path.join(src, "trainer_state.json")
+    if not os.path.exists(st):
+        return None
+    step = json.load(open(st))["global_step"]
+    dst = os.path.join(out, f"checkpoint-{step}")
+    if not os.path.exists(dst):
+        os.rename(src, dst)
+    return dst
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--data", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--split", default="train")
+    ap.add_argument("--val-split", default="val")
+    ap.add_argument("--val-per-source", type=int, default=64)
+    ap.add_argument("--mix", nargs="+", default=["mathwriting=60000", "crohme2019=all", "im2latex=30000"])
+    ap.add_argument("--model", default="Qwen/Qwen3-VL-2B-Instruct")
+    ap.add_argument("--unsloth", action="store_true", help="load through Unsloth FastVisionModel")
+    ap.add_argument("--load-in-4bit", action="store_true", help="QLoRA (T4); default bf16 LoRA")
+    ap.add_argument("--lora-r", type=int, default=16)
+    ap.add_argument("--finetune-vision", action="store_true",
+                    help="also adapt the vision tower (default: language model only)")
+    ap.add_argument("--batch-size", type=int, default=8)
+    ap.add_argument("--grad-accum", type=int, default=2)
+    ap.add_argument("--lr", type=float, default=2e-4)
+    ap.add_argument("--max-steps", type=int, default=3000)
+    ap.add_argument("--warmup-steps", type=int, default=50)
+    ap.add_argument("--save-steps", type=int, default=250)
+    ap.add_argument("--eval-steps", type=int, default=500)
+    ap.add_argument("--logging-steps", type=int, default=10)
+    ap.add_argument("--hub-repo", default=None, help="PRIVATE repo for checkpoints")
+    ap.add_argument("--deadline-ts", type=float, default=None)
+    ap.add_argument("--target", default="latex_norm", choices=["latex_norm", "latex"],
+                    help="train on the normalized label (one output convention for all "
+                         "sources) or the raw dataset label")
+    ap.add_argument("--augment-p", type=float, default=0.5)
+    ap.add_argument("--seed", type=int, default=3407)
+    ap.add_argument("--cpu", action="store_true")
+    ap.add_argument("--workers", type=int, default=4)
+    a = ap.parse_args()
+    os.makedirs(a.out, exist_ok=True)
+
+    import torch
+    from transformers import (AutoModelForImageTextToText, AutoProcessor, Trainer,
+                              TrainerCallback, TrainingArguments)
+
+    status(a.out, phase="load_model", model=a.model)
+    cuda = torch.cuda.is_available() and not a.cpu
+    bf16 = cuda and torch.cuda.is_bf16_supported()
+    targets = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
+    if a.unsloth:
+        from unsloth import FastVisionModel
+        model, processor = FastVisionModel.from_pretrained(
+            a.model, load_in_4bit=a.load_in_4bit, use_gradient_checkpointing="unsloth")
+        model = FastVisionModel.get_peft_model(
+            model, finetune_vision_layers=a.finetune_vision, finetune_language_layers=True,
+            finetune_attention_modules=True, finetune_mlp_modules=True,
+            r=a.lora_r, lora_alpha=a.lora_r, lora_dropout=0, bias="none", random_state=a.seed)
+        FastVisionModel.for_training(model)
+    else:
+        from peft import LoraConfig, get_peft_model
+        processor = AutoProcessor.from_pretrained(a.model)
+        kw = {"dtype": torch.bfloat16 if bf16 else (torch.float16 if cuda else torch.float32)}
+        if a.load_in_4bit:
+            from transformers import BitsAndBytesConfig
+            kw["quantization_config"] = BitsAndBytesConfig(
+                load_in_4bit=True, bnb_4bit_quant_type="nf4",
+                bnb_4bit_compute_dtype=kw["dtype"])
+        model = AutoModelForImageTextToText.from_pretrained(a.model, **kw)
+        # language-model linear layers only, unless the vision tower is requested
+        pattern = (r".*\.(%s)$" % "|".join(targets)) if a.finetune_vision else \
+            (r"^(?!.*visual).*\.(%s)$" % "|".join(targets))
+        model = get_peft_model(model, LoraConfig(r=a.lora_r, lora_alpha=a.lora_r, lora_dropout=0.0,
+                                                 target_modules=pattern, task_type="CAUSAL_LM"))
+        if cuda:
+            model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+            model.enable_input_require_grads()
+    trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    total = sum(p.numel() for p in model.parameters())
+    processor.tokenizer.padding_side = "right"
+
+    train = Pairs(a.data, load_mix(a.data, a.split, a.mix, a.seed), a.target)
+    val_recs = []
+    for spec in a.mix:
+        p = os.path.join(a.data, f"{spec.split('=')[0]}_{a.val_split}.jsonl")
+        if os.path.exists(p):
+            val_recs += [json.loads(l) for l in open(p)][: a.val_per_source]
+    val = Pairs(a.data, val_recs, a.target) if val_recs else None
+
+    resume = latest_checkpoint(a.out)
+    if not resume and a.hub_repo:
+        resume = pull_hub_checkpoint(a.hub_repo, a.out)
+
+    class Deadline(TrainerCallback):
+        def on_step_end(self, args, state, control, **kw):
+            if state.global_step % a.logging_steps == 0:
+                status(a.out, phase="train", step=state.global_step, max_steps=state.max_steps,
+                       loss=next((h["loss"] for h in reversed(state.log_history) if "loss" in h), None),
+                       elapsed=time.time() - t0)
+            if a.deadline_ts and time.time() > a.deadline_ts:
+                control.should_save = True
+                control.should_training_stop = True
+            return control
+
+    args = TrainingArguments(
+        output_dir=a.out, per_device_train_batch_size=a.batch_size,
+        per_device_eval_batch_size=a.batch_size, gradient_accumulation_steps=a.grad_accum,
+        learning_rate=a.lr, max_steps=a.max_steps, warmup_steps=a.warmup_steps,
+        lr_scheduler_type="cosine", weight_decay=0.0, logging_steps=a.logging_steps,
+        save_strategy="steps", save_steps=a.save_steps, save_total_limit=2,
+        eval_strategy="steps" if val else "no", eval_steps=a.eval_steps,
+        bf16=bf16, fp16=cuda and not bf16, use_cpu=not cuda,
+        optim="adamw_torch_fused" if cuda else "adamw_torch",
+        dataloader_num_workers=a.workers if cuda else 0, remove_unused_columns=False,
+        report_to="none", seed=a.seed,
+        push_to_hub=bool(a.hub_repo), hub_model_id=a.hub_repo, hub_strategy="checkpoint",
+        hub_private_repo=True,
+    )
+    trainer = Trainer(model=model, args=args, train_dataset=train, eval_dataset=val,
+                      data_collator=Collator(processor, augment_p=a.augment_p, seed=a.seed),
+                      callbacks=[Deadline()])
+    status(a.out, phase="train_start", n_train=len(train), n_val=len(val) if val else 0,
+           trainable=trainable, total=total, resume=resume, bf16=bf16)
+    t0 = time.time()
+    trainer.train(resume_from_checkpoint=resume)
+    trainer.save_model(os.path.join(a.out, "adapter"))
+    processor.save_pretrained(os.path.join(a.out, "adapter"))
+    H = trainer.state.log_history
+    res = {
+        "steps": trainer.state.global_step, "train_seconds_this_session": round(time.time() - t0, 1),
+        "seconds_per_step": round((time.time() - t0) / max(1, trainer.state.global_step -
+                                  (int(resume.rsplit("-", 1)[-1]) if resume else 0)), 3),
+        "loss": [(h["step"], h["loss"]) for h in H if "loss" in h],
+        "eval_loss": [(h["step"], h["eval_loss"]) for h in H if "eval_loss" in h],
+        "trainable_params": trainable, "total_params": total, "n_train": len(train),
+        "peak_vram_gb": round(torch.cuda.max_memory_reserved() / 1e9, 2) if cuda else None,
+        "finished": trainer.state.global_step >= a.max_steps,
+    }
+    json.dump(res, open(os.path.join(a.out, "train_metrics.json"), "w"), indent=1)
+    if a.hub_repo and res["finished"]:
+        trainer.push_to_hub(commit_message="final adapter")
+    status(a.out, phase="done" if res["finished"] else "paused", **{k: res[k] for k in
+           ("steps", "seconds_per_step", "peak_vram_gb", "finished")})
+
+
+if __name__ == "__main__":
+    main()

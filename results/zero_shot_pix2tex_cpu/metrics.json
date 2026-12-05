@@ -1,0 +1,50 @@
+{
+ "crohme2019": {
+  "n": 100,
+  "exact_match": 0.0,
+  "within_1_token": 0.0,
+  "within_2_tokens": 0.0,
+  "cer": 6.863346104725415,
+  "token_edit_rate": 3.877504293073841,
+  "bleu4": 2.4285453260023417,
+  "compile_rate": 0.34,
+  "ref_compile_rate": 1.0,
+  "seconds_per_image": 3.3981
+ },
+ "crohme2023": {
+  "n": 100,
+  "exact_match": 0.0,
+  "within_1_token": 0.01,
+  "within_2_tokens": 0.05,
+  "cer": 3.0797824116047146,
+  "token_edit_rate": 1.687990343995172,
+  "bleu4": 8.95566244215706,
+  "compile_rate": 0.75,
+  "ref_compile_rate": 1.0,
+  "seconds_per_image": 0.6546
+ },
+ "im2latex": {
+  "n": 100,
+  "exact_match": 0.49,
+  "within_1_token": 0.56,
+  "within_2_tokens": 0.64,
+  "cer": 0.10937046707281695,
+  "token_edit_rate": 0.06755788971114825,
+  "bleu4": 90.4599807120648,
+  "compile_rate": 0.99,
+  "ref_compile_rate": 1.0,
+  "seconds_per_image": 0.4868
+ },
+ "mathwriting": {
+  "n": 100,
+  "exact_match": 0.0,
+  "within_1_token": 0.0,
+  "within_2_tokens": 0.0,
+  "cer": 7.001304347826087,
+  "token_edit_rate": 4.81401115933044,
+  "bleu4": 1.056223716980532,
+  "compile_rate": 0.31,
+  "ref_compile_rate": 1.0,
+  "seconds_per_image": 2.3948
+ }
+}

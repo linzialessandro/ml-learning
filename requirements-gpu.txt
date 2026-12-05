@@ -1,0 +1,10 @@
+# Colab GPU runtime (L4 or T4). torch comes with the runtime.
+unsloth
+transformers>=4.57
+peft
+datasets
+pillow
+sacrebleu
+rapidfuzz
+huggingface_hub
+bitsandbytes
