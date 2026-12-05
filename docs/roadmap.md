@@ -16,9 +16,9 @@ work starts the week of 2026-12-07.
 
 | When | What | Why this order |
 |---|---|---|
-| Week 1 | **2. Fairer eval** (render check first, no Gemini required). Then a **1. label-cleaning pilot** of 500 stratified train images | Honest scores should be ready for the remaining GPU sessions. The same Gemini I/O helper serves cleaning and the judge |
+| Week 1 | **2. Fairer eval** (render check first, no Gemini required). Then a **1. label-cleaning pilot** of 120 stratified train images | Honest scores should be ready for the remaining GPU sessions. The same Gemini I/O helper serves cleaning and the judge |
 | Week 1–2 | Finish v1 training; score the fine-tune with the new metrics | Current labels stay until a cleaned manifest exists |
-| Week 2 | **3. Public leaderboard** on a fixed held-out subset (1,000 images per source, or 500 if time is tight) | Same protocol, five systems, one table in `results/` |
+| Week 2 | **3. Public leaderboard** on a fixed held-out subset (500–1,000 images per source for our models; Gemini rows use a 20-per-source prefix) | Same protocol, one table in `results/` |
 | Week 2–3 | **5. GGUF** of the merged model on the box (0 CU). Prove the mmproj path on the official base GGUF first | Conversion does not need a published repo |
 | Week 2–3 | **4. Lines and pages**: license survey + synthetic multi-line pages from data we already have. No Gemini pseudo-labels | Real page training is a new CU decision, after v1 numbers exist |
 | Only after a yes | Public model upload, HF Space demo, any pass that would spend more than the Gemini cap below, page-level Colab training | See [What needs a yes](#what-needs-a-yes) |
@@ -47,57 +47,141 @@ about 8–12 CU and needs its own yes. Alerts stay as in
 [gpu-plan.md](gpu-plan.md): 50% and 80% of each session cap, and when the
 project passes 45 CU.
 
-### Gemini API credits
+### Gemini API: models and prices
 
-Source: [Gemini Developer API pricing](https://ai.google.dev/gemini-api/docs/pricing)
-and [token counting](https://ai.google.dev/gemini-api/docs/tokens), fetched
-2026-12-05. Images are billed as input tokens: an image ≤384 px in both
-dimensions is 258 tokens; larger images are split into 768×768 tiles at 258
-tokens each. Output pricing includes thinking tokens. The Batch API is
-listed as a 50% reduction on the paid tier; the estimates below use
-**standard** paid rates (no batch discount).
+The current Gemini generation is **Gemini 4**. Its text+image models are
+named Hydrogen, Neon, and Carbon, not Flash. This plan uses only those
+three. Gemini 3.x Flash and all Flash-Lite models are excluded by choice.
 
-Paid-tier rates used here (USD per 1M tokens):
+Sources, fetched 2026-12-05 (Europe/Rome):
 
-| Model | ID | Input | Output (incl. thinking) |
-|---|---|---:|---:|
-| Gemini 3.1 Flash-Lite | `gemini-3.1-flash-lite` | $0.25 (text / image / video) | $1.50 |
-| Gemini 3.5 Flash-Lite | `gemini-3.5-flash-lite` | $0.30 | $2.50 |
-| Gemini 3.8 Flash | `gemini-3.8-flash` | $0.75 through 2026-12-31; $1.50 from 2027-01-01 | $3.75 through 2026-12-31; $7.50 from 2027-01-01 |
+- Models: [https://ai.google.dev/gemini-api/docs/models](https://ai.google.dev/gemini-api/docs/models)
+- Per-model pages: [Hydrogen](https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen),
+  [Neon](https://ai.google.dev/gemini-api/docs/models/gemini-4-neon),
+  [Carbon](https://ai.google.dev/gemini-api/docs/models/gemini-4-carbon)
+- Pricing: [https://ai.google.dev/gemini-api/docs/pricing](https://ai.google.dev/gemini-api/docs/pricing)
+- Thinking: [https://ai.google.dev/gemini-api/docs/thinking](https://ai.google.dev/gemini-api/docs/thinking)
+- Image tokens: [https://ai.google.dev/gemini-api/docs/media-resolution](https://ai.google.dev/gemini-api/docs/media-resolution)
+  and [https://ai.google.dev/gemini-api/docs/tokens](https://ai.google.dev/gemini-api/docs/tokens)
+- Changelog: [https://ai.google.dev/gemini-api/docs/changelog](https://ai.google.dev/gemini-api/docs/changelog)
+- Model cards (vision notes): [Hydrogen](https://deepmind.google/models/model-cards/gemini-4-hydrogen/)
+  (12 Nov 2026), [Neon](https://deepmind.google/models/model-cards/gemini-4-neon/)
+  (18 Nov 2026), [Carbon](https://deepmind.google/models/model-cards/gemini-4-carbon/)
+  (10 Nov 2026)
 
-Planning assumption for a **formula crop**: 258 image tokens (one tile) +
-350 text tokens (prompt and the current label) = 608 input tokens;
-200 output tokens with thinking turned **off**. If a source is systematically
-larger than one tile, or if thinking is left on, the dollar figures scale
-linearly. Calibrate on the first 10 paid calls with `count_tokens` / response
-`usage` and revise before any larger pass. **Do not invent a lower number
-from Qwen image-token counts**; those are a different tokenizer.
+A paid-tier `GET` of `https://generativelanguage.googleapis.com/v1beta/models`
+(header only, no generate calls) on 2026-12-05 showed all three IDs on this
+box's key: `models/gemini-4-hydrogen`, `models/gemini-4-neon`, and
+`models/gemini-4-carbon` (also `models/gemini-4-argon`, which is deprecated
+and is not in the plan).
 
-Cost per formula-crop call under that assumption:
+Paid-tier standard rates, USD per 1M tokens, as listed on 2026-12-05. There
+is **no posted price change on 2027-01-01** for these three models (the
+December introductory cut applied to Gemini 3.8 Flash, which we are not
+using). I am not inventing a later rate. Images are billed at the model's
+**input** price; thinking tokens are billed at the **output** price.
 
-| Model | Per image | 500 images | 2,000 images | 63,700 images (full train) |
-|---|---:|---:|---:|---:|
-| `gemini-3.1-flash-lite` | $0.000452 | $0.23 | $0.90 | $28.79 |
-| `gemini-3.5-flash-lite` | $0.000682 | $0.34 | $1.37 | $43.47 |
-| `gemini-3.8-flash` (2026 rate) | $0.001206 | $0.60 | $2.41 | $76.82 |
+| Model | API id | Input | Output (incl. thinking) | Implicit cache | Free tier | Notes |
+|---|---|---:|---:|---:|---|---|
+| Gemini 4 Hydrogen | `gemini-4-hydrogen` | $1.50 | $7.50 | $0.075 | Yes (paid rate is the one we use) | Speed and efficiency; 1M context; Batch / Flex / Priority supported |
+| Gemini 4 Neon | `gemini-4-neon` | $3.00 | $15.00 | $0.15 | No | Frontier-level, faster end-to-end than Carbon; 1M context; same consumption options |
+| Gemini 4 Carbon | `gemini-4-carbon` | $4.00 | $20.00 | $0.20 | No | Most capable Gemini 4 reasoning model; 1M context; same consumption options |
 
-A full pass over the 63,700 training images does not fit in $10, even on
-the cheapest Flash-Lite model. Thinking must stay off for volume work: 2,000
-thinking tokens on `gemini-3.8-flash` raise the 2026 rate to about $0.0087
-per image ($4.35 for 500, $17.41 for 2,000).
+Thinking cannot be turned off on Gemini 4. The
+[thinking guide](https://ai.google.dev/gemini-api/docs/thinking) (fetched
+2026-12-05) says `minimal` is **not supported** on Gemini 4. Allowed
+levels and defaults:
 
-Planned Gemini spend (inside ~$10 of AI Studio credits), defaulting to
-`gemini-3.1-flash-lite` for volume and a small `gemini-3.8-flash` sample
-for hard cases:
+| Model | Default | Allowed levels |
+|---|---|---|
+| `gemini-4-hydrogen` | `high` | `low`, `medium`, `high`, `xhigh` |
+| `gemini-4-neon` | `high` | `low`, `medium`, `high`, `xhigh` |
+| `gemini-4-carbon` | `medium` | `low`, `medium`, `high` (no `xhigh`) |
 
-| Item | Calls (plan) | Estimate |
-|---|---:|---:|
-| Cleaning pilot, 500 stratified train images | 500 | $0.23–$0.60 |
-| Optional expanded cleaning, only if the pilot finds real noise, hard cap | ≤2,000 more | $0.90–$2.41 |
-| Eval judge, only on render/exact disagreements, ~25% of 4,000 images | ~1,000 | $0.45–$1.21 |
-| Leaderboard: Gemini as a system, 1,000 images × 4 sources (prompt only, ~120 output tokens) | 4,000 | $1.18–$3.17 |
-| **Planned total** | | **about $3–$7** |
-| Headroom until $10 | | leave at least $3 |
+`low` is the cheapest official setting ("fewest tokens, lowest latency").
+The plan **must** set `thinking_level=low` on every volume call; leaving
+the default (`high` on Hydrogen and Neon) will burn the credits. The
+docs do not publish a typical thinking-token count at `low` or `high`, so
+the dollar table below uses two **planning assumptions**, not official
+figures. The first 10 paid calls will be used only to read `usage`
+(including `total_thought_tokens`) and to revise the budget before any
+larger pass. A row with 0 thinking tokens is a lower bound only; it is
+not achievable on Gemini 4.
+
+For formula OCR we plan `media_resolution=high` (or the default,
+`unspecified`), which the Gemini 4 table lists as **1,120 image tokens**.
+`medium` is 560 and `low` is 280; those are cheaper and can be tried after
+a quality check, but the official guidance is `high` for most image
+analysis. Plus ~350 text tokens (prompt and the current label) for
+cleaning/judge, or ~200 text tokens for a transcription. Visible output
+is assumed to be 200 tokens (structured verdict) or 120 tokens (LaTeX).
+Do not reuse Qwen image-token counts; that is a different tokenizer.
+
+Cost per call at `media_resolution=high` (1,120 image tokens):
+
+Cleaning / judge (1,470 input tokens, 200 visible output + thinking):
+
+| Model | 0 thinking (lower bound only) | +500 thinking (assumption) | +2,000 thinking (assumption) |
+|---|---:|---:|---:|
+| `gemini-4-hydrogen` | $0.003705 | $0.007455 | $0.018705 |
+| `gemini-4-neon` | $0.007410 | $0.014910 | $0.037410 |
+| `gemini-4-carbon` | $0.009880 | $0.019880 | $0.049880 |
+
+Leaderboard transcription (1,320 input tokens, 120 visible output + thinking):
+
+| Model | 0 thinking (lower bound only) | +500 thinking (assumption) | +2,000 thinking (assumption) |
+|---|---:|---:|---:|
+| `gemini-4-hydrogen` | $0.002880 | $0.006630 | $0.017880 |
+| `gemini-4-neon` | $0.005760 | $0.013260 | $0.035760 |
+| `gemini-4-carbon` | $0.007680 | $0.017680 | $0.047680 |
+
+A full pass over the 63,700 training images does not fit in $10 on any
+Gemini 4 model, even at the lower bound (~$236 on Hydrogen). Sample sizes
+are therefore smaller than in the first draft of this roadmap.
+
+**Recommendation.** (a) Cleaning pilot and eval judge:
+`gemini-4-hydrogen` at `thinking_level=low` and `media_resolution=high`.
+It is the cheapest Gemini 4 model, accepts images, and is the one the
+docs describe as built for speed and high-throughput work. (b) Leaderboard
+row: `gemini-4-neon` at the same settings, on a 20-image-per-source
+prefix, so the public table compares against a frontier-level model
+without spending the whole credit envelope. `gemini-4-carbon` is kept as
+an optional 20-image upper bound only if the first-10 calibration leaves
+enough headroom; it is not a volume model here.
+
+**Vision / OCR notes from official cards**, not from a math-OCR benchmark.
+All three model pages list Image (and PDF / video / audio) as inputs and
+text as output. The DeepMind cards report multimodal scores
+(Chartography, and for Hydrogen also MKA; Carbon also Blueprint-Bench 2)
+but **do not publish a handwritten-math or formula-OCR number**
+(MathWriting, CROHME, or similar). Neon’s card describes image-to-text
+performance as comparable to Hydrogen. Carbon’s card additionally
+mentions “strong visual design, spatial reasoning, and attention to
+environmental detail.” Our own leaderboard is the measurement that
+matters for this repo.
+
+### Planned Gemini spend (inside ~$10 of AI Studio credits)
+
+Sample sizes were shrunk so the basket still fits if thinking uses about
+2,000 tokens per call. If the first 10 calls show far fewer thinking
+tokens, a later yes can enlarge the samples.
+
+| Item | Model | Calls (was → now) | At +500 thinking | At +2,000 thinking |
+|---|---|---|---:|---:|
+| Cleaning pilot, stratified train images | Hydrogen | 500 → **120** | $0.89 | $2.24 |
+| Eval judge, disagreements only | Hydrogen | ~1,000 → **80** | $0.60 | $1.50 |
+| Leaderboard: Gemini as a system, 20 images × 4 sources | Neon | 4,000 → **80** | $1.06 | $2.86 |
+| **Planned total** | | | **about $2.55** | **about $6.60** |
+| Optional Carbon upper bound, 20 images, only after calibration | Carbon | 0 → 20 | +$0.35 | +$0.95 |
+| Headroom until $10 | | | leave ~$7 | leave ~$3 |
+
+An expanded cleaning pass is **not** in the planned total (it was up to
+2,000 extra images in the first draft). It would need a yes and a cap
+stated from the remaining credits after calibration.
+
+The Batch API is listed as a 50% reduction on the paid tier, and all
+three models list `batchGenerateContent`. Estimates above use **standard**
+rates, not the batch discount.
 
 Rules:
 
@@ -112,10 +196,9 @@ Rules:
   requires Paid Services.)
 - No free-tier reliance for this project, no Grounding with Google Search
   (extra per-query fees), no spending in this planning PR.
-
-A `GEMINI_API_KEY` environment variable is present on the box (checked
-2026-12-05, value not printed). `GOOGLE_API_KEY` is not set. This document
-makes no API calls.
+- A `GEMINI_API_KEY` environment variable is present on the box (checked
+  2026-12-05, value not printed). `GOOGLE_API_KEY` is not set. This
+  document made no generate calls; the models list above was a `GET` only.
 
 ## 1. Gemini label cleaning
 
@@ -123,15 +206,14 @@ makes no API calls.
 produce a cleaned-split manifest that drops or flags those rows. Never
 overwrite the original dataset.
 
-**Method.** Stratified sample of 500 training images (across MathWriting,
-CROHME, IM2LATEX, and the photo-like augmentation flag). Send image +
-current normalized label to `gemini-3.1-flash-lite` with thinking off, and
-ask for a structured verdict (`match` / `mismatch` / `uncertain`, short
-reason, optional suggested LaTeX). Spot-check 50 verdicts by hand, including
-every mismatch. Report a noise rate with a confidence interval per source
-before any larger pass. If the noise rate is high enough to matter (say
-above about 3–5% on a source), a second pass of up to 2,000 further images
-is allowed under the dollar cap above; a full 63,700-image pass is not.
+**Method.** Stratified sample of **120** training images (across
+MathWriting, CROHME, IM2LATEX, and the photo-like augmentation flag).
+Send image + current normalized label to `gemini-4-hydrogen` with
+`thinking_level=low` and `media_resolution=high`, and ask for a structured
+verdict (`match` / `mismatch` / `uncertain`, short reason, optional
+suggested LaTeX). Spot-check 50 verdicts by hand, including every
+mismatch. Report a noise rate with a confidence interval per source
+before any larger pass.
 
 Replacement labels from Gemini are **not** written into training targets.
 See the terms note in workstream 4. The manifest may only drop or flag a
@@ -142,17 +224,17 @@ the Hub dataset as a new config), listing `id`, source, verdict, and
 action (`keep` / `drop` / `flag`). Original parquet/rows stay intact. A
 short note in `results/label_cleaning/` with the noise rates.
 
-**Success metric.** Pilot finished for ≤$0.60; at least 50 human-reviewed
-verdicts; a per-source noise rate. A cleaned training run is a later
-decision, not part of the pilot.
+**Success metric.** Pilot finished inside the dollar cap above; at least
+50 human-reviewed verdicts; a per-source noise rate. A cleaned training
+run is a later decision, not part of the pilot.
 
-**Cost.** 0 CU. Gemini $0.23–$0.60 for the pilot; up to about $2.40 more
-if an expanded pass is approved after the numbers.
+**Cost.** 0 CU. Gemini about $0.89 if thinking is ~500 tokens, about $2.24
+if thinking is ~2,000 tokens, on 120 Hydrogen calls.
 
 **Dependencies.** Public train split; Gemini key and a yes to spend
 credits; a small `scripts/gemini_label_check.py` (new).
 
-**Needs a yes.** First paid Gemini call; any pass beyond the 500-image
+**Needs a yes.** First paid Gemini call; any pass beyond the 120-image
 pilot; using Gemini text as a new training label (not recommended).
 
 ## 2. Fairer eval
@@ -172,11 +254,11 @@ normalization is the start). Outcomes:
 - exact mismatch, both compile, renders differ → disagreement;
 - either side fails to compile → unresolved.
 
-Send only the disagreement and unresolved cases to a Gemini judge
-(`gemini-3.1-flash-lite`, thinking off; a 100-case `gemini-3.8-flash`
-overlap to measure judge agreement). The judge sees the image plus both
-LaTeX strings and answers equivalent / not / uncertain. It does not see
-which string is the reference.
+Send only disagreement and unresolved cases to a Gemini judge
+(`gemini-4-hydrogen`, `thinking_level=low`, `media_resolution=high`),
+capped at **80** calls. The judge sees the image plus both LaTeX strings
+and answers equivalent / not / uncertain. It does not see which string is
+the reference.
 
 **Deliverable.** `render_match` and `judge_match` columns in
 `scripts/evaluate.py`, plus a short report: exact match, render-equivalent
@@ -188,9 +270,9 @@ in `results/`, a published gap number, e.g. "exact 32%, render-equivalent
 48% on MathWriting." The new metric is reproducible without Gemini; the
 judge is an add-on.
 
-**Cost.** 0 CU for the metric. Gemini about $0.45–$1.21 if we judge ~1,000
-disagreements from a 4,000-image eval. pdflatex stays on the box (TeX Live
-is not on the Colab image).
+**Cost.** 0 CU for the metric. Gemini about $0.60 at +500 thinking tokens,
+about $1.50 at +2,000, for 80 Hydrogen calls. pdflatex stays on the box
+(TeX Live is not on the Colab image).
 
 **Dependencies.** TeX Live on the box (already used for compile rate).
 Gemini only for the judge layer.
@@ -202,9 +284,9 @@ Gemini only for the judge layer.
 **Goal.** One table, one held-out protocol, five systems, so a reader can
 compare them without trusting a blog number.
 
-**Method.** Fixed test lists committed as ID files (1,000 images per source
-if CPU/GPU time allows; otherwise 500, which is already much tighter than
-the current ±10 points on 100 images). Metrics from workstream 2. Systems:
+**Method.** Fixed test lists committed as ID files (500–1,000 images per
+source for systems we can run locally, which is already tighter than the
+current ±10 points on 100 images). Metrics from workstream 2. Systems:
 
 1. Our fine-tuned Qwen3-VL-2B LoRA (after v1 training);
 2. Base `Qwen/Qwen3-VL-2B-Instruct` (100-image CPU numbers already exist;
@@ -212,29 +294,29 @@ the current ±10 points on 100 images). Metrics from workstream 2. Systems:
 3. pix2tex / LaTeX-OCR (same);
 4. [TexTeller](https://github.com/OleehyO/TexTeller) (planned already in
    the README; run once, cache predictions);
-5. Gemini (`gemini-3.1-flash-lite` as the cheap row, plus an optional 200-image
-   `gemini-3.8-flash` subsample). Prompt only, thinking off, same
-   normalization as everyone else.
+5. Gemini: `gemini-4-neon` as the public row, **20 images × 4 sources
+   (80 total)**, IDs a prefix of the full list, `thinking_level=low`,
+   `media_resolution=high`, same normalization as everyone else. An
+   optional 20-image `gemini-4-carbon` upper bound only after calibration.
 
 **Deliverable.** `results/leaderboard/table.md` in this repo (exact,
 render-equivalent, CER, compile rate, seconds per image, date, model id).
 Predictions stay uncommitted if they are bulky; metrics and IDs are enough
 to reproduce. An HF dataset or Space for the table is optional and later.
 
-**Success metric.** All five rows filled on the same IDs. Gemini and
-TexTeller may be marked "subset" if the 4,000-image budget is tight, but
-the IDs must be a prefix of the full list.
+**Success metric.** Local-model rows filled on the long list; the Gemini
+Neon row filled on the 80-image prefix, clearly marked as a subset.
 
 **Cost.** 0–2 CU if TexTeller or the fine-tune eval needs a short T4;
-otherwise CPU. Gemini $1.18–$3.17 for 4,000 Flash-Lite transcriptions
-($5.28 for the full 17,930-image test, which we should not do on the first
-pass).
+otherwise CPU. Gemini about $1.06 at +500 thinking tokens, about $2.86 at
++2,000, for 80 Neon transcriptions.
 
 **Dependencies.** Workstream 2 metrics; v1 checkpoint for our row; TexTeller
 weights; a yes for the Gemini row.
 
 **Needs a yes.** Gemini as a listed system (paid calls); a dedicated GPU
-runtime if it is not folded into an approved training session.
+runtime if it is not folded into an approved training session; the optional
+Carbon subsample.
 
 ## 4. Full lines and pages
 
@@ -271,8 +353,9 @@ handwritten or printed math, without mixing in disallowed data.
    sits closest to that clause. Using Gemini to *flag* a human or original
    label (workstream 1) or to *judge an eval disagreement* (workstream 2)
    does not write Gemini text into training targets. Page-level
-   pseudo-labels would also be expensive (4–9 tiles per page) and would
-   not fit the $10 cap at any useful scale.
+   pseudo-labels would also be expensive (a page at `high` is already
+   1,120 image tokens, and may need more than one tile's worth of
+   detail) and would not fit the $10 cap at any useful scale.
 
 **Deliverable.** A page-data note (license table above, kept current), a
 synthetic-page builder script, and a small train/val sample. Colab training
@@ -361,11 +444,12 @@ experiments on the official base model, and documentation.
 
 | Decision | Default in this plan |
 |---|---|
-| Spend any Gemini credits (first call) | Wait for a yes. Proposed first spend: workstream 1 pilot, cap $0.60 |
+| Spend any Gemini credits (first call) | Wait for a yes. Proposed first spend: workstream 1 pilot on `gemini-4-hydrogen`, 120 images, with a hard stop once usage is known from the first 10 calls |
 | Paid billing project, not unpaid quota | Recommended yes |
-| Expanded cleaning beyond 500 images | Only after the pilot noise rate, cap stated in advance |
+| Expanded cleaning beyond 120 images | Only after the pilot noise rate and token calibration, cap stated in advance |
 | Write Gemini-generated LaTeX into training targets | No |
-| Gemini as an eval judge, and Gemini as a leaderboard row | Wait for a yes; combined planned cost is inside the $3–$7 envelope |
+| Gemini as an eval judge (80 Hydrogen calls) and Neon as a leaderboard row (80 calls) | Wait for a yes; combined planned cost is inside the envelope above |
+| Optional 20-image Carbon upper bound | Wait for a yes after calibration |
 | Public upload of the model, GGUF, or a Space | Wait for a separate yes; license would be CC BY-NC-SA 4.0 |
 | Any Colab session not already in the 20 CU v1 plan, including page training (~8–12 CU) or a dedicated leaderboard GPU | Announce GPU and CU cap, wait for a yes |
 | Any dataset not already listed as used in [datasets.md](datasets.md) | Wait for a yes. HME100K, M²E, and UniMER-as-a-whole are out |
