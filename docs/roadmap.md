@@ -1,13 +1,12 @@
 # Roadmap (Dec 2026)
 
-Checked on 2026-12-05. This is a plan, not a run log. Nothing in this
-document spends Colab CU or Gemini credits; each workstream below that
-would spend either needs a separate yes before the first call or runtime.
+Checked on 2026-12-05. This is a plan, not a run log. It does not itself
+spend Colab CU or Gemini credits.
 
 v1 training (Qwen3-VL-2B-Instruct LoRA on
 [linzialessandro/math-ocr-data](https://huggingface.co/datasets/linzialessandro/math-ocr-data))
-is already approved at 20 CU and runs in parallel. These five workstreams
-sit alongside that training, not instead of it.
+has a 20 CU budget and runs in parallel. These five workstreams sit
+alongside that training, not instead of it.
 
 ## Order and two-to-three-week timeline
 
@@ -19,9 +18,9 @@ work starts the week of 2026-12-07.
 | Week 1 | **2. Fairer eval** (render check first, no Gemini required). Then a **1. label-cleaning pilot** of 120 stratified train images | Honest scores should be ready for the remaining GPU sessions. The same Gemini I/O helper serves cleaning and the judge |
 | Week 1–2 | Finish v1 training; score the fine-tune with the new metrics | Current labels stay until a cleaned manifest exists |
 | Week 2 | **3. Public leaderboard** on a fixed held-out subset (500–1,000 images per source for our models; Gemini rows use a 20-per-source prefix) | Same protocol, one table in `results/` |
-| Week 2–3 | **5. GGUF** of the merged model on the box (0 CU). Prove the mmproj path on the official base GGUF first | Conversion does not need a published repo |
+| Week 2–3 | **5. GGUF** of the merged model on a local CPU (0 CU). Prove the mmproj path on the official base GGUF first | Conversion does not need a published repo |
 | Week 2–3 | **4. Lines and pages**: license survey + synthetic multi-line pages from data we already have. No Gemini pseudo-labels | Real page training is a new CU decision, after v1 numbers exist |
-| Only after a yes | Public model upload, HF Space demo, any pass that would spend more than the Gemini cap below, page-level Colab training | See [What needs a yes](#what-needs-a-yes) |
+| Later milestone | Public model, GGUF, and Space; any Gemini spend above the envelope below; page-level Colab training | See [Project gates and milestones](#project-gates-and-milestones) |
 
 ## Budget
 
@@ -35,17 +34,17 @@ Current approval for v1 math-OCR training: 20 CU.
 |---|---:|---|
 | 1. Label cleaning | 0 | Box / CPU only |
 | 2. Fairer eval | 0, optionally 0.5–1.5 | Metric code is CPU. Re-running model inference can ride a planned training session or use a short T4 |
-| 3. Leaderboard | 0–2 | pix2tex and base Qwen already have 100-image CPU numbers; TexTeller and the fine-tune may need a short T4. Stay inside the 20 CU cap if folded into a training session; a dedicated eval runtime needs a yes |
+| 3. Leaderboard | 0–2 | pix2tex and base Qwen already have 100-image CPU numbers; TexTeller and the fine-tune may need a short T4. Folded into a planned training session this stays inside the 20 CU cap; a dedicated eval runtime is a later session in that budget |
 | 4. Lines and pages (research + synthetic data) | 0 | Box / CPU |
-| 4. Lines and pages (optional later training) | 8–12 on T4 (estimate) | **Outside** the 20 CU training approval; separate yes |
+| 4. Lines and pages (optional later training) | 8–12 on T4 (estimate) | **Outside** the 20 CU v1 training budget; a later phase |
 | 5. Mac GGUF and HF demo | 0 | Box CPU + Hugging Face; no Colab |
 
-v1 training (already approved) plus workstreams 1–3 and 5 is at most about
+v1 training (20 CU budget) plus workstreams 1–3 and 5 is at most about
 22 CU, plus the 6.8 CU already spent, still under 15% of the 200 CU month
-and under the old 45 / 60 CU project alerts. Page-level training would add
-about 8–12 CU and needs its own yes. Alerts stay as in
-[gpu-plan.md](gpu-plan.md): 50% and 80% of each session cap, and when the
-project passes 45 CU.
+and under the 45 / 60 CU project alerts. Page-level training would add
+about 8–12 CU as a later phase. The project budget policy (see
+[gpu-plan.md](gpu-plan.md)) is to flag a session at 50% and 80% of its CU
+cap, and the project as a whole if the total passes 45 CU.
 
 ### Gemini API: models and prices
 
@@ -70,8 +69,8 @@ Sources, fetched 2026-12-05 (Europe/Rome):
   (10 Nov 2026)
 
 A paid-tier `GET` of `https://generativelanguage.googleapis.com/v1beta/models`
-(header only, no generate calls) on 2026-12-05 showed all three IDs on this
-box's key: `models/gemini-4-hydrogen`, `models/gemini-4-neon`, and
+(header only, no generate calls) on 2026-12-05 showed all three IDs:
+`models/gemini-4-hydrogen`, `models/gemini-4-neon`, and
 `models/gemini-4-carbon` (also `models/gemini-4-argon`, which is deprecated
 and is not in the plan).
 
@@ -164,7 +163,7 @@ matters for this repo.
 
 Sample sizes were shrunk so the basket still fits if thinking uses about
 2,000 tokens per call. If the first 10 calls show far fewer thinking
-tokens, a later yes can enlarge the samples.
+tokens, the remaining credit envelope can enlarge the samples.
 
 | Item | Model | Calls (was → now) | At +500 thinking | At +2,000 thinking |
 |---|---|---|---:|---:|
@@ -176,8 +175,8 @@ tokens, a later yes can enlarge the samples.
 | Headroom until $10 | | | leave ~$7 | leave ~$3 |
 
 An expanded cleaning pass is **not** in the planned total (it was up to
-2,000 extra images in the first draft). It would need a yes and a cap
-stated from the remaining credits after calibration.
+2,000 extra images in the first draft). It would need a cap stated from the remaining credits after calibration,
+and sits outside the planned total above.
 
 The Batch API is listed as a 50% reduction on the paid tier, and all
 three models list `batchGenerateContent`. Estimates above use **standard**
@@ -185,8 +184,8 @@ rates, not the batch discount.
 
 Rules:
 
-- Warn at **$5** (50%) and **$8** (80%) of the $10 credits. Stop at $10.
-  Nothing is spent beyond the credits without a yes.
+- The project flags spend at **$5** (50%) and **$8** (80%) of the $10
+  credits, and stops at $10. Work past the credits is outside this plan.
 - Confirm the remaining credit balance in AI Studio before the first call.
   Access the API through a Cloud project with an active billing account so
   the calls are [Paid Services](https://ai.google.dev/gemini-api/docs/terms)
@@ -195,10 +194,9 @@ Rules:
   also apply to unpaid quota, but a public demo that calls Gemini still
   requires Paid Services.)
 - No free-tier reliance for this project, no Grounding with Google Search
-  (extra per-query fees), no spending in this planning PR.
-- A `GEMINI_API_KEY` environment variable is present on the box (checked
-  2026-12-05, value not printed). `GOOGLE_API_KEY` is not set. This
-  document made no generate calls; the models list above was a `GET` only.
+  (extra per-query fees), and no API spend in this planning PR.
+- This document made no generate calls; the models list above was a `GET`
+  only.
 
 ## 1. Gemini label cleaning
 
@@ -231,11 +229,12 @@ run is a later decision, not part of the pilot.
 **Cost.** 0 CU. Gemini about $0.89 if thinking is ~500 tokens, about $2.24
 if thinking is ~2,000 tokens, on 120 Hydrogen calls.
 
-**Dependencies.** Public train split; Gemini key and a yes to spend
-credits; a small `scripts/gemini_label_check.py` (new).
+**Dependencies.** Public train split; a Gemini API key on a billed Cloud
+project; a small `scripts/gemini_label_check.py` (new).
 
-**Needs a yes.** First paid Gemini call; any pass beyond the 120-image
-pilot; using Gemini text as a new training label (not recommended).
+**Scope.** The first paid Gemini spend is the 120-image Hydrogen pilot.
+A pass beyond that, or writing Gemini text into training targets (not
+planned), is outside this envelope.
 
 ## 2. Fairer eval
 
@@ -271,13 +270,14 @@ in `results/`, a published gap number, e.g. "exact 32%, render-equivalent
 judge is an add-on.
 
 **Cost.** 0 CU for the metric. Gemini about $0.60 at +500 thinking tokens,
-about $1.50 at +2,000, for 80 Hydrogen calls. pdflatex stays on the box
+about $1.50 at +2,000, for 80 Hydrogen calls. pdflatex runs locally
 (TeX Live is not on the Colab image).
 
-**Dependencies.** TeX Live on the box (already used for compile rate).
+**Dependencies.** TeX Live locally (already used for compile rate).
 Gemini only for the judge layer.
 
-**Needs a yes.** The Gemini judge calls (the render check itself does not).
+**Scope.** The render check itself spends no Gemini credits. The judge
+layer is the 80 Hydrogen calls budgeted above.
 
 ## 3. Public leaderboard
 
@@ -312,11 +312,12 @@ otherwise CPU. Gemini about $1.06 at +500 thinking tokens, about $2.86 at
 +2,000, for 80 Neon transcriptions.
 
 **Dependencies.** Workstream 2 metrics; v1 checkpoint for our row; TexTeller
-weights; a yes for the Gemini row.
+weights.
 
-**Needs a yes.** Gemini as a listed system (paid calls); a dedicated GPU
-runtime if it is not folded into an approved training session; the optional
-Carbon subsample.
+**Scope.** The Gemini Neon row is the 80 paid calls budgeted above. A
+dedicated GPU runtime, if not folded into a planned training session, is
+a later session in the 20 CU budget. The 20-image Carbon subsample is
+optional and uses leftover credit after calibration.
 
 ## 4. Full lines and pages
 
@@ -376,9 +377,9 @@ v1 approval.
 (page-level exact match will be even harsher, so the render check matters
 more).
 
-**Needs a yes.** Any new dataset not in [datasets.md](datasets.md); any
-Gemini use for training labels; any Colab session for page training
-(CU cap announced first, as usual).
+**Scope.** New datasets not already listed in [datasets.md](datasets.md),
+Gemini use for training labels, and Colab sessions for page training are
+outside the v1 plan (page training has its own CU estimate above).
 
 ## 5. Mac GGUF and HF demo
 
@@ -417,43 +418,44 @@ Paid Services). Publishing the weights or the Space is not implied by
 building the files locally.
 
 **Deliverable.** Conversion script and a short `docs/gguf.md` (commands,
-llama.cpp revision, sha256, a 20-image HF-vs-GGUF CER). Local GGUF on
-the box or in a private Hub repo until a public-upload yes. Space code
-can live in-tree and stay unpublished.
+llama.cpp revision, sha256, a 20-image HF-vs-GGUF CER). GGUF files can
+be built and checked locally, and kept unpublished, until the public
+release milestone below. Space code can live in-tree and stay unpublished.
 
 **Success metric.** Official base GGUF runs on the Mac; fine-tune GGUF
 matches HF on the 20-image check; Q4_K_M fits comfortably in laptop RAM
 (2B class, plus mmproj).
 
-**Cost.** 0 CU, $0 Gemini. Disk is the real constraint: write under a
-workspace folder that is not a cache/build name, and delete converted
-FP16 copies once the quant is checked.
+**Cost.** 0 CU, $0 Gemini. Disk is the real constraint: delete converted
+FP16 copies once the quant is checked (they are re-downloadable).
 
 **Dependencies.** Merged HF checkpoint from v1; recent llama.cpp; a Mac
-for the final Metal check (the box can convert and smoke-test on CPU).
+for the final Metal check (conversion and a CPU smoke test can run
+locally first).
 
-**Needs a yes.** Publishing the merged model, the GGUF, or a Space.
-A published handwriting model is **CC BY-NC-SA 4.0** with attribution to
-MathWriting, CROHME, and IM2LATEX-100K ([datasets.md](datasets.md)).
+**Milestone.** Public release of the merged model, the GGUF, and a Space
+is planned after v1 beats pix2tex on the held-out evaluation. A published
+handwriting model is **CC BY-NC-SA 4.0** with attribution to MathWriting,
+CROHME, and IM2LATEX-100K ([datasets.md](datasets.md)).
 
-## What needs a yes
+## Project gates and milestones
 
-Collected from the five workstreams. Until then, the work that can proceed
-is: render-check code, synthetic page composition, GGUF conversion
-experiments on the official base model, and documentation.
+Until the paid Gemini work and any extra GPU sessions start, the work
+that can proceed is: render-check code, synthetic page composition, GGUF
+conversion experiments on the official base model, and documentation.
 
-| Decision | Default in this plan |
+| Item | Plan |
 |---|---|
-| Spend any Gemini credits (first call) | Wait for a yes. Proposed first spend: workstream 1 pilot on `gemini-4-hydrogen`, 120 images, with a hard stop once usage is known from the first 10 calls |
-| Paid billing project, not unpaid quota | Recommended yes |
-| Expanded cleaning beyond 120 images | Only after the pilot noise rate and token calibration, cap stated in advance |
-| Write Gemini-generated LaTeX into training targets | No |
-| Gemini as an eval judge (80 Hydrogen calls) and Neon as a leaderboard row (80 calls) | Wait for a yes; combined planned cost is inside the envelope above |
-| Optional 20-image Carbon upper bound | Wait for a yes after calibration |
-| Public upload of the model, GGUF, or a Space | Wait for a separate yes; license would be CC BY-NC-SA 4.0 |
-| Any Colab session not already in the 20 CU v1 plan, including page training (~8–12 CU) or a dedicated leaderboard GPU | Announce GPU and CU cap, wait for a yes |
-| Any dataset not already listed as used in [datasets.md](datasets.md) | Wait for a yes. HME100K, M²E, and UniMER-as-a-whole are out |
-| Spend past $10 credits or past the 20 CU v1 cap | Always a separate yes |
+| First Gemini API spend | Workstream 1 pilot on `gemini-4-hydrogen`, 120 images, with a hard stop once usage is known from the first 10 calls |
+| API access | Paid Cloud billing project, not unpaid quota |
+| Expanded cleaning beyond 120 images | Only after the pilot noise rate and token calibration, cap stated from remaining credits |
+| Gemini-generated LaTeX as training targets | Out of scope |
+| Eval judge (80 Hydrogen calls) and Neon leaderboard row (80 calls) | Inside the credit envelope above |
+| Optional 20-image Carbon upper bound | Only if calibration leaves enough headroom |
+| Public upload of the model, GGUF, or a Space | Milestone after v1 beats pix2tex on the held-out evaluation; license CC BY-NC-SA 4.0 |
+| Colab sessions beyond the 20 CU v1 plan, including page training (~8–12 CU) or a dedicated leaderboard GPU | Later phase, with its own CU estimate |
+| Datasets not already listed as used in [datasets.md](datasets.md) | Out of scope for v1. HME100K, M²E, and UniMER-as-a-whole are excluded |
+| Spend past $10 credits or past the 20 CU v1 cap | Outside this plan |
 
 ## Out of scope until the above is done
 
