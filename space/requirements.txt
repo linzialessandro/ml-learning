@@ -1,0 +1,8 @@
+gradio>=5.0
+torch
+torchvision
+transformers>=4.57
+accelerate
+peft
+pillow
+# spaces is preinstalled on Hugging Face ZeroGPU hardware
