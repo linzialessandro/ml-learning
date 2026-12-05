@@ -18,7 +18,7 @@ def make_server(root, token, port=0):
 
         def _ok(self):
             if self.headers.get("X-Colab-Runtime-Proxy-Token") != token:
-                self.send_response(403)
+                self.send_response(404)  # like the real proxy
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return False

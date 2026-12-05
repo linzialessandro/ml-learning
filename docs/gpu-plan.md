@@ -4,9 +4,9 @@ Nothing in this file has been run on a GPU yet. Numbers marked *measured*
 come from the CPU work in this repository; the rest are estimates that
 session 1 replaces with measurements before any long run.
 
-**Plan B (tokenless, T4) is the current plan.** The L4 refused
-`create_runtime` again on 2026-12-05 (twice), and no Hugging Face token goes
-onto the runtime. So: data comes from the public dataset repo, checkpoints
+**Plan B (tokenless) is the current plan.** The L4 refused
+`create_runtime` twice on 2026-12-05 earlier in the day (it worked at 14:58),
+and no Hugging Face token goes onto the runtime. So: data comes from the public dataset repo, checkpoints
 stay on the runtime and travel through the box
 ([Tokenless flow](#tokenless-flow)), and the GPU is a T4 unless an L4 turns
 up. The L4 tables below are kept for that case.
@@ -48,6 +48,43 @@ The L4 is about 2.5× cheaper per example than the T4, so the plan uses the
 L4. The L4 has also refused `create_runtime` with FAILED_PRECONDITION on 4
 of the last 6 attempts on this account (ledger, Nov 24–29); then the
 choice is to retry later or switch to the T4, which is a separate yes.
+
+## Session 1 results (2026-12-05, L4, measured)
+
+The L4 was available this time, so session 1 ran on it (plan B, tokenless).
+
+| Item | Measured |
+|---|---|
+| Runtime | L4 23 GB, bf16 (compute capability 8.9), created on the first try |
+| Wall / CU | 35 min 55 s = 1.39 CU at 2.33 CU/h (cap 1.5) |
+| Setup | `pip install` ~1 min (Colab image has most of it), anonymous data pull 22 s (1.9 GB), model load ~1 min |
+| Smoke (30 steps) | loss 1.12 → 0.24, eval loss 0.186, peak 14.8 GB |
+| Training | 1,236 of 4,000 steps (batch 8 × 2), **1.06 s/step = ~15 examples/s** (the plan assumed 8), peak 15.9 GB |
+| Loss | train 1.12 (step 10), ~0.11 (step 200), ~0.09 (step 600), ~0.08 (step 1,230); eval 0.101 (step 500), 0.092 (step 1,000) |
+| Checkpoint | `checkpoint-1236` + adapter, 290,918,400 B, sha256 `5ed4ac34…86cf` (0.29 GB; 200 MB per checkpoint, 70 MB adapter) |
+| Transfer | download 24 s (11.5 MiB/s, 6 × 8 MiB in parallel); upload of a 24 MB test file 3.4 MiB/s with only 3 parts |
+
+Fine-tuned adapter at step 1,236, first 250 test images per source (the
+zero-shot rows are the first 100, so the two are comparable only roughly):
+
+| Test set | exact | CER | BLEU-4 | compile | zero-shot exact / CER |
+|---|---:|---:|---:|---:|---|
+| MathWriting | 34.8% | 0.170 | 80.6 | 96.4% | 32% / 0.392 |
+| CROHME 2019 | 63.6% | 0.096 | 86.7 | 99.2% | 53% / 0.164 |
+| CROHME 2023 | 59.2% | 0.075 | 89.0 | 99.6% | 55% / 0.153 |
+| IM2LATEX | 73.2% | 0.077 | 95.5 | 95.2% | 52% / 0.081 |
+
+(`results/finetuned_step1236_l4/metrics.json`; prediction files are not
+committed.) Compile rate on the box dropped slightly on IM2LATEX and
+MathWriting; after the fine-tune it is worth reading those failures.
+
+**Revised plan for the rest, on an L4:** 2,764 steps remain at ~1.06 s/step,
+about 49 minutes of training. One session would pass the ~1 h login window,
+so two sessions of ~1,400 steps each: ~25 min training + ~6 min setup and
+transfer = ~32 min ≈ 1.25 CU each, **~2.5 CU**; then eval with the final
+adapter (250 images per source took ~4 min) and the GGUF/merge export ≈ 0.4
+CU. **Math-OCR total ≈ 4.3 CU of the 20 CU cap.** If only a T4 is available
+the earlier T4 plan applies, with `--max-steps` unchanged at 4,000.
 
 ## Session plan (T4, tokenless)
 

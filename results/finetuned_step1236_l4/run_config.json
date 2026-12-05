@@ -1,0 +1,15 @@
+{
+ "data": "/content/data",
+ "out": "/content/pred_ft",
+ "model": "Qwen/Qwen3-VL-2B-Instruct",
+ "adapter": "/content/ckpt/adapter",
+ "split": "test",
+ "sources": null,
+ "limit": 250,
+ "max_new_tokens": 256,
+ "batch_size": 32,
+ "device": "cuda",
+ "dtype": "bf16",
+ "threads": null,
+ "torch": "2.14.1+cu130"
+}

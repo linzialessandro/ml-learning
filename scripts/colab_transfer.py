@@ -57,10 +57,10 @@ def _req(url, tok, method="GET", data=None, headers=None, retries=5):
             with urllib.request.urlopen(r, timeout=120) as resp:
                 return resp.status, resp.read(), dict(resp.headers)
         except urllib.error.HTTPError as e:
-            if e.code in (401, 403):
-                raise SystemExit(f"HTTP {e.code}: token expired? refresh it with get_runtime")
-            if e.code == 404:
-                raise
+            if e.code in (401, 403, 404):
+                # the Colab proxy answers 404 for a missing or expired token, so a
+                # 404 on a path that should exist is reported as a token problem too
+                raise SystemExit(f"HTTP {e.code}: token expired (or wrong path)? refresh it with get_runtime")
             last = e
         except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
             last = e
