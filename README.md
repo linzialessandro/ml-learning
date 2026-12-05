@@ -10,8 +10,10 @@ this README comes from a script in this repository.
 
 **Status.** Phase 1 is done: data pipeline, metrics, training and evaluation
 scripts, all tested on CPU, plus a zero-shot baseline on 400 test images.
-No GPU has been used yet. The GPU sessions are planned in
-[docs/gpu-plan.md](docs/gpu-plan.md).
+The prepared dataset is public:
+[`linzialessandro/math-ocr-data`](https://huggingface.co/datasets/linzialessandro/math-ocr-data)
+(CC BY-NC-SA 4.0, see its card). No GPU has been used yet; the GPU sessions
+are planned in [docs/gpu-plan.md](docs/gpu-plan.md).
 
 ## Zero-shot baseline (CPU, 100 test images per source)
 
@@ -77,13 +79,16 @@ scripts/
   predict.py        VLM inference (base or + LoRA adapter), resumable, CPU or GPU
   predict_pix2tex.py  specialist baseline
   evaluate.py       exact match, CER, token edit rate, BLEU-4, compile rate
-  train.py          LoRA fine-tune; checkpoints to a private Hub repo, resume, deadline stop
-  hub_data.py       prepared data to/from a private Hub dataset repo
-colab/              session.sh (one GPU session), watchdog.py (self-unassign backstop)
+  train.py          LoRA fine-tune; local checkpoints, resume, deadline stop, fp16 (T4) / bf16 (L4)
+  hub_data.py       prepared data to/from a Hub dataset repo (pull is anonymous)
+  colab_transfer.py move a checkpoint between a Colab runtime and this machine, no HF token
+  mock_colab_server.py, bench_transfer.py  local stand-in for the runtime, and its benchmark
+colab/              session.sh (one GPU session), ckpt_pack.py (runtime side of the transfer),
+                    watchdog.py (self-unassign backstop)
 notebooks/          math_ocr_colab.ipynb (the same steps by hand)
 docs/               datasets.md, gpu-plan.md
 results/            metrics.json files (predictions are not committed)
-tests/              pytest: normalizer, metrics, data round trip
+tests/              pytest: normalizer, metrics, data round trip, checkpoint transfer
 ```
 
 ## Quickstart (CPU)
@@ -104,6 +109,7 @@ the index under `data/cache/`.
 
 ## License
 
-Code: MIT ([LICENSE](LICENSE)). The repository contains no dataset files.
+Code: MIT ([LICENSE](LICENSE)). The repository contains no dataset files; the
+prepared data is on the Hub (link above) under CC BY-NC-SA 4.0.
 Models trained here will carry CC BY-NC-SA 4.0 because of the handwriting
 data (see [docs/datasets.md](docs/datasets.md)).

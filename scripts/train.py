@@ -1,25 +1,28 @@
 #!/usr/bin/env python3
 """LoRA fine-tune of a Qwen3-VL model on image -> LaTeX pairs.
 
-Colab (L4, bf16):
+Colab (L4: bf16, T4: fp16, chosen automatically):
     python scripts/train.py --data /content/data --out /content/ckpt \
         --mix mathwriting=60000 crohme2019=all im2latex=30000 \
-        --max-steps 3000 --save-steps 250 --hub-repo <user>/<private-ckpt-repo> \
+        --max-steps 3000 --save-steps 100 \
         --deadline-ts $(( $(date +%s) + 45*60 )) --unsloth
 CPU smoke test (tiny random model, two steps):
     python scripts/train.py --data data/sample --split test --out /tmp/ckpt \
         --model trl-internal-testing/tiny-Qwen3VLForConditionalGeneration --max-steps 2 --cpu
 
 Design for a runtime that can disappear:
-- checkpoints every --save-steps in --out, and pushed to a PRIVATE Hub repo
-  (hub_strategy="checkpoint" keeps ``last-checkpoint/`` up to date there);
-- on start it resumes from the newest local checkpoint, else from the Hub's
-  ``last-checkpoint`` if --hub-repo is set, so a new session continues
+- checkpoints every --save-steps in --out (adapter, optimizer, scheduler,
+  scaler and RNG state). With no HF token the next session gets them back
+  through ``scripts/colab_transfer.py``; optionally --hub-repo also pushes
+  them to a PRIVATE Hub repo (hub_strategy="checkpoint");
+- on start it resumes from the newest local checkpoint in --out, else from the
+  Hub's ``last-checkpoint`` if --hub-repo is set, so a new session continues
   instead of starting over;
 - --deadline-ts stops training cleanly (save + push) before a session cap;
 - progress goes to ``<out>/status.json`` so a poller can read one small file.
 The loss covers the answer tokens only (the prompt and image are masked).
-The Hub token is read from the HF_TOKEN environment variable and never printed.
+Precision: bf16 on L4/A100, fp16 on T4 (--precision auto decides by compute
+capability). No token is needed unless --hub-repo is used.
 """
 import argparse
 import glob
@@ -137,6 +140,18 @@ class Collator:
         return enc
 
 
+def use_bf16(precision, cuda):
+    """bf16 on Ampere or newer (L4, A100), fp16 on a T4. torch reports bf16 as
+    "supported" on a T4 through emulation, which is slow and not what we want,
+    so decide on the compute capability, not on is_bf16_supported()."""
+    import torch
+    if precision == "bf16":
+        return bool(cuda)
+    if precision == "fp16" or not cuda:
+        return False
+    return torch.cuda.get_device_capability()[0] >= 8
+
+
 def latest_checkpoint(out):
     cks = sorted(glob.glob(os.path.join(out, "checkpoint-*")),
                  key=lambda p: int(p.rsplit("-", 1)[-1]))
@@ -185,7 +200,11 @@ def main():
     ap.add_argument("--save-steps", type=int, default=250)
     ap.add_argument("--eval-steps", type=int, default=500)
     ap.add_argument("--logging-steps", type=int, default=10)
-    ap.add_argument("--hub-repo", default=None, help="PRIVATE repo for checkpoints")
+    ap.add_argument("--hub-repo", default=None,
+                    help="optional PRIVATE repo for checkpoints (needs HF_TOKEN); without it "
+                         "checkpoints stay in --out and are moved with scripts/colab_transfer.py")
+    ap.add_argument("--precision", default="auto", choices=["auto", "bf16", "fp16"],
+                    help="auto: bf16 on compute capability >= 8 (L4), fp16 otherwise (T4)")
     ap.add_argument("--deadline-ts", type=float, default=None)
     ap.add_argument("--target", default="latex_norm", choices=["latex_norm", "latex"],
                     help="train on the normalized label (one output convention for all "
@@ -203,12 +222,14 @@ def main():
 
     status(a.out, phase="load_model", model=a.model)
     cuda = torch.cuda.is_available() and not a.cpu
-    bf16 = cuda and torch.cuda.is_bf16_supported()
+    bf16 = use_bf16(a.precision, cuda)
+    compute_dtype = torch.bfloat16 if bf16 else (torch.float16 if cuda else torch.float32)
     targets = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
     if a.unsloth:
         from unsloth import FastVisionModel
         model, processor = FastVisionModel.from_pretrained(
-            a.model, load_in_4bit=a.load_in_4bit, use_gradient_checkpointing="unsloth")
+            a.model, load_in_4bit=a.load_in_4bit, use_gradient_checkpointing="unsloth",
+            dtype=compute_dtype if cuda else None)
         model = FastVisionModel.get_peft_model(
             model, finetune_vision_layers=a.finetune_vision, finetune_language_layers=True,
             finetune_attention_modules=True, finetune_mlp_modules=True,
@@ -217,7 +238,7 @@ def main():
     else:
         from peft import LoraConfig, get_peft_model
         processor = AutoProcessor.from_pretrained(a.model)
-        kw = {"dtype": torch.bfloat16 if bf16 else (torch.float16 if cuda else torch.float32)}
+        kw = {"dtype": compute_dtype}
         if a.load_in_4bit:
             from transformers import BitsAndBytesConfig
             kw["quantization_config"] = BitsAndBytesConfig(
