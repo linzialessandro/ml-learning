@@ -40,7 +40,10 @@ def write_split(out, source, split, limit, seed, crohme_zip, banned=None):
     os.makedirs(img_dir, exist_ok=True)
     stats = {"written": len(done), "too_long": 0, "empty": 0, "leak": 0}
     with open(path, "a") as f:
-        for r in iter_source(source, split, limit=limit, seed=seed, crohme_zip=crohme_zip):
+        # Cap is applied after filtering (leaks, empty labels), so we iterate the
+        # official split until `written` hits `limit`. Passing the cap to the
+        # loader as a raw take() would come up short whenever some rows are dropped.
+        for r in iter_source(source, split, limit=None, seed=seed, crohme_zip=crohme_zip):
             if r["id"] in done:
                 continue
             norm = to_string(r["latex"])
@@ -59,7 +62,12 @@ def write_split(out, source, split, limit, seed, crohme_zip, banned=None):
             f.write(json.dumps({"id": r["id"], "source": source, "split": split,
                                 "image": rel, "latex": r["latex"], "latex_norm": norm}) + "\n")
             f.flush()
+            done.add(r["id"])
             stats["written"] += 1
+            if limit and stats["written"] >= limit:
+                break
+    if stats["written"] == 0 and os.path.exists(path) and os.path.getsize(path) == 0:
+        os.remove(path)
     return stats
 
 

@@ -19,6 +19,8 @@ def build_tars(d):
     os.makedirs(os.path.join(d, "_tars"), exist_ok=True)
     out = []
     for man in sorted(glob.glob(os.path.join(d, "*.jsonl"))):
+        if os.path.getsize(man) == 0:
+            continue
         name = os.path.basename(man)[:-6]
         tar = os.path.join(d, "_tars", name + ".tar")
         if not os.path.exists(tar):

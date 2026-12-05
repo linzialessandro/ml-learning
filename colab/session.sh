@@ -2,11 +2,18 @@
 # One Colab GPU session: install, pull the private data, train in the
 # background until DEADLINE_TS, checkpointing to the private Hub repo.
 # Usage (from a Colab cell or the Colab MCP):
-#   export HF_TOKEN=...            # from Colab secrets; never echo it
-#   export CKPT_REPO=<user>/qwen3vl2b-math-ocr-ckpt  DATA_REPO=<user>/math-ocr-data-private
+#   # token is injected as HF_TOKEN_COLAB (or export HF_TOKEN=...); never echo it
+#   # DATA_REPO / CKPT_REPO default to the private repos under linzialessandro
 #   export DEADLINE_TS=$(( $(date +%s) + 45*60 ))
 #   bash colab/session.sh train     # or: smoke | eval
 set -euo pipefail
+# Colab injects a write token as HF_TOKEN_COLAB; huggingface_hub reads HF_TOKEN.
+# Never echo either variable.
+if [ -n "${HF_TOKEN_COLAB:-}" ]; then
+  export HF_TOKEN="$HF_TOKEN_COLAB"
+fi
+: "${DATA_REPO:=linzialessandro/math-ocr-data-private}"
+: "${CKPT_REPO:=linzialessandro/qwen3vl2b-math-ocr-ckpt}"
 MODE=${1:-train}
 cd /content
 [ -d ml-learning ] || git clone -q https://github.com/linzialessandro/ml-learning

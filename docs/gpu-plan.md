@@ -96,5 +96,7 @@ proves the watchdog.
 ## Secrets
 
 The runtime needs a Hugging Face token with write access to the two
-private repos (data and checkpoints). It goes in through a secret-request
-form and Colab's environment, never in chat or in a file in this repo.
+private repos (data: `linzialessandro/math-ocr-data-private`, checkpoints:
+`linzialessandro/qwen3vl2b-math-ocr-ckpt`). It is injected as the
+environment variable `HF_TOKEN_COLAB` (never echoed). `colab/session.sh`
+copies it to `HF_TOKEN`, which is what `huggingface_hub` reads.
