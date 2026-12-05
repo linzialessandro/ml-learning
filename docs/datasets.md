@@ -29,9 +29,10 @@ every script downloads from the original source at run time.
   - the base model (Qwen3-VL-2B-Instruct) is Apache-2.0, which allows this.
 - A **permissive-only** variant (im2latex only, CC0) could be published
   under Apache-2.0, but it would not read handwriting. Not planned.
-- The prepared training set (images + labels) is kept in a **private** Hub
-  dataset repo for the Colab sessions only. Sharing it publicly would be
-  allowed under NC-SA with attribution, but there is no need.
+- The prepared training set (images + labels) is published as the public Hub
+  dataset [`linzialessandro/math-ocr-data`](https://huggingface.co/datasets/linzialessandro/math-ocr-data)
+  under CC BY-NC-SA 4.0 with attribution (see its card, `docs/dataset_card.md`),
+  so Colab sessions can pull it with no token.
 - CROHME InkML files also contain writer metadata (age, gender, handedness).
   The loaders read only the `truth` LaTeX annotation and the image.
 

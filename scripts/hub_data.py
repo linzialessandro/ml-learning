@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Move a prepared data directory to and from a PRIVATE Hugging Face dataset
+"""Move a prepared data directory to and from a Hugging Face dataset
 repo, as one tar per manifest (tens of thousands of small PNGs upload badly
 one by one).
 
-    python scripts/hub_data.py push --dir /content/data --repo <user>/math-ocr-data-private
-    python scripts/hub_data.py pull --dir /content/data --repo <user>/math-ocr-data-private
+    python scripts/hub_data.py push --dir /content/data --repo <user>/math-ocr-data
+    python scripts/hub_data.py pull --dir /content/data --repo <user>/math-ocr-data
 
-Auth: HF_TOKEN in the environment (never printed). push refuses a public repo.
+Auth: pull from the public dataset repo needs no token. push needs HF_TOKEN
+(never printed) and a repo you own.
 """
 import argparse
 import glob
@@ -19,6 +20,8 @@ def build_tars(d):
     os.makedirs(os.path.join(d, "_tars"), exist_ok=True)
     out = []
     for man in sorted(glob.glob(os.path.join(d, "*.jsonl"))):
+        if os.path.getsize(man) == 0:
+            continue
         name = os.path.basename(man)[:-6]
         tar = os.path.join(d, "_tars", name + ".tar")
         if not os.path.exists(tar):
@@ -45,9 +48,7 @@ def extract(tars, d):
 def push(d, repo):
     from huggingface_hub import HfApi
     api = HfApi()
-    api.create_repo(repo, repo_type="dataset", private=True, exist_ok=True)
-    if not api.repo_info(repo, repo_type="dataset").private:
-        raise SystemExit(f"{repo} is public; refusing to upload")
+    api.create_repo(repo, repo_type="dataset", exist_ok=True)  # visibility is set on the Hub, not here
     for name, tar in build_tars(d):
         api.upload_file(path_or_fileobj=tar, path_in_repo=f"{name}.tar", repo_id=repo,
                         repo_type="dataset")

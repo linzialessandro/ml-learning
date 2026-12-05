@@ -157,7 +157,7 @@ def iter_source(source, split, limit=None, seed=0, crohme_zip=None):
 
 
 def download_crohme(dest):
-    """Full 1.8 GB archive; meant for the Colab runtime, not the box."""
+    """Full 1.8 GB archive; meant for the Colab runtime, not a local machine."""
     if not os.path.exists(dest):
         os.makedirs(os.path.dirname(dest) or ".", exist_ok=True)
         urllib.request.urlretrieve(CROHME_URL, dest + ".part")

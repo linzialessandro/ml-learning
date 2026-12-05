@@ -7,7 +7,7 @@
 
 Writes ``<out>/<source>.jsonl`` ({id, source, ref, hyp, seconds}) and appends
 per record, so an interrupted run resumes where it stopped. Works on CPU
-(fp32/bf16) and CUDA (bf16). Greedy decoding, one instruction (mathocr.prompt).
+(bf16) and CUDA (bf16 on L4, fp16 on T4). Greedy decoding, one instruction (mathocr.prompt).
 """
 import argparse
 import glob
@@ -55,7 +55,12 @@ def main():
     from PIL import Image
 
     device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
-    dtype = a.dtype or "bf16"
+    if a.dtype:
+        dtype = a.dtype
+    elif device == "cuda":  # bf16 on Ampere+ (L4), fp16 on a T4
+        dtype = "bf16" if torch.cuda.get_device_capability()[0] >= 8 else "fp16"
+    else:
+        dtype = "bf16"
     if a.threads:
         torch.set_num_threads(a.threads)
     proc, model = load(a.model, a.adapter, device, dtype)
