@@ -158,6 +158,35 @@ def latest_checkpoint(out):
     return cks[-1] if cks else None
 
 
+class TimeBasedSaveCallback:
+    """Opt-in trainer callback that triggers a checkpoint save at least every K minutes."""
+
+    def __init__(self, interval_minutes, clock=time.monotonic):
+        self.interval_seconds = float(interval_minutes) * 60.0 if interval_minutes else 0.0
+        self._clock = clock
+        self._last_save = None
+
+    def on_train_begin(self, args, state, control, **kw):
+        self._last_save = self._clock()
+        return control
+
+    def on_save(self, args, state, control, **kw):
+        self._last_save = self._clock()
+        return control
+
+    def on_step_end(self, args, state, control, **kw):
+        if self.interval_seconds <= 0:
+            return control
+        now = self._clock()
+        if self._last_save is None:
+            self._last_save = now
+            return control
+        if now - self._last_save >= self.interval_seconds:
+            control.should_save = True
+            self._last_save = now
+        return control
+
+
 def pull_hub_checkpoint(repo, out):
     """Fetch last-checkpoint/ from the private Hub repo into out/checkpoint-<step>."""
     from huggingface_hub import snapshot_download
@@ -206,6 +235,8 @@ def main():
     ap.add_argument("--precision", default="auto", choices=["auto", "bf16", "fp16"],
                     help="auto: bf16 on compute capability >= 8 (L4), fp16 otherwise (T4)")
     ap.add_argument("--deadline-ts", type=float, default=None)
+    ap.add_argument("--save-every-minutes", type=float, default=None,
+                    help="opt-in: save a checkpoint at least every K minutes (default: off)")
     ap.add_argument("--target", default="latex_norm", choices=["latex_norm", "latex"],
                     help="train on the normalized label (one output convention for all "
                          "sources) or the raw dataset label")
@@ -294,9 +325,15 @@ def main():
         push_to_hub=bool(a.hub_repo), hub_model_id=a.hub_repo, hub_strategy="checkpoint",
         hub_private_repo=True,
     )
+    callbacks = [Deadline()]
+    if a.save_every_minutes and a.save_every_minutes > 0:
+        class _TimeSave(TimeBasedSaveCallback, TrainerCallback):
+            pass
+        callbacks.append(_TimeSave(a.save_every_minutes))
+
     trainer = Trainer(model=model, args=args, train_dataset=train, eval_dataset=val,
                       data_collator=Collator(processor, augment_p=a.augment_p, seed=a.seed),
-                      callbacks=[Deadline()])
+                      callbacks=callbacks)
     status(a.out, phase="train_start", n_train=len(train), n_val=len(val) if val else 0,
            trainable=trainable, total=total, resume=resume, bf16=bf16)
     t0 = time.time()
