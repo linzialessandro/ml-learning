@@ -48,3 +48,33 @@ Training records whose normalized formula appears in any test set are
 dropped. A photo-like augmentation (rotation, paper tint, blur, JPEG) is
 applied to half the training images, since no permissively licensed set
 contains camera photos.
+
+## Synthetic multi-formula lines and pages
+
+Because public page-level handwritten math corpora carry incompatible or
+missing licenses (see `docs/roadmap.md`), multi-formula line and page examples
+are composed synthetically on CPU from the single-formula manifests above
+(`mathocr/compose.py` and `scripts/compose_pages.py`):
+
+- **Layout and backgrounds.** Each composed image places 2–6 formulas on a
+  white, ruled-paper, noisy, or ruled+noisy canvas with random scale, small
+  rotation, and non-overlapping row/column spacing (`--layout page|line|mixed`,
+  deterministic with `--seed`).
+- **Target LaTeX format.** Formulas are joined in reading order (top-to-bottom
+  by row, left-to-right within a row) inside `\begin{gathered} ... \end{gathered}`
+  with `\\` separating consecutive formulas (one formula per line). This
+  compiles directly inside `\[ ... \]` in `mathocr/metrics.py`, preserves line
+  boundaries through `mathocr/normalize.py`, and avoids `&` alignment ambiguity.
+- **Manifest and provenance.** Output is written as `pages_<split>.jsonl` plus
+  PNGs under `images/<split>/`. Every page record carries `sources`, `licenses`,
+  effective `license`, and `items` (each with `id`, `source`, `split`,
+  `license`, `latex`, `latex_norm`, `bbox`, and `line`).
+- **Split isolation.** Splits are never mixed: `train` pages are composed only
+  from `train` examples, `val` only from `val`, and `test` only from `test`.
+- **Licenses.** A synthetic page inherits the strictest license of its
+  constituent formulas:
+  - IM2LATEX-100K only: **CC0 1.0**;
+  - CROHME only (or CROHME + IM2LATEX-100K): **CC BY-NC-SA 3.0**;
+  - Combined data including MathWriting (MathWriting + CROHME + IM2LATEX-100K):
+    **CC BY-NC-SA 4.0** (non-commercial, share-alike, with attribution to the
+    original sources).
