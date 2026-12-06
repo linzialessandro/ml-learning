@@ -31,6 +31,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -38,6 +39,19 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 HDR = "X-Colab-Runtime-Proxy-Token"
+_CKPT_RE = re.compile(r"^checkpoint-(\d+)$")
+
+
+class _NotFoundError(Exception):
+    pass
+
+
+class _UnreachableError(Exception):
+    pass
+
+
+class _ChecksumError(Exception):
+    pass
 
 
 def conn():
@@ -154,6 +168,292 @@ def upload(src, remote_dir, chunk=8 << 20, workers=4):
     return manifest
 
 
+def _req_soft(url, tok, method="GET", data=None, headers=None, retries=3, sleep_fn=time.sleep):
+    """HTTP request for watch mode: never leaks URL/token and distinguishes 404 from unreachable."""
+    h = {HDR: tok, **(headers or {})}
+    last = None
+    for i in range(max(1, retries)):
+        try:
+            r = urllib.request.Request(url, data=data, method=method, headers=h)
+            with urllib.request.urlopen(r, timeout=120) as resp:
+                return resp.status, resp.read(), dict(resp.headers)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                raise _NotFoundError("HTTP 404")
+            if e.code in (401, 403):
+                raise _UnreachableError(f"HTTP {e.code}")
+            last = f"HTTP {e.code}"
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
+            last = type(e).__name__
+        if i + 1 < retries:
+            sleep_fn(min(2 ** i, 10))
+    raise _UnreachableError(last or "request failed")
+
+
+def _put_dir_soft(url, tok, path, retries=3, sleep_fn=time.sleep):
+    parts = path.strip("/").split("/")
+    for i in range(1, len(parts) + 1):
+        _req_soft(
+            f"{url}/api/contents/{'/'.join(parts[:i])}", tok, "PUT",
+            json.dumps({"type": "directory"}).encode(),
+            {"Content-Type": "application/json"},
+            retries=retries, sleep_fn=sleep_fn,
+        )
+
+
+def _put_file_soft(url, tok, path, raw, retries=3, sleep_fn=time.sleep):
+    body = json.dumps({
+        "type": "file", "format": "base64",
+        "content": base64.b64encode(raw).decode(),
+    }).encode()
+    _req_soft(
+        f"{url}/api/contents/{path}", tok, "PUT", body,
+        {"Content-Type": "application/json"},
+        retries=retries, sleep_fn=sleep_fn,
+    )
+
+
+def _resolve_out_paths(out):
+    if out.endswith(".tar"):
+        out_dir = os.path.dirname(os.path.abspath(out))
+        return out_dir, out, os.path.splitext(out)[0] + ".json"
+    return out, os.path.join(out, "ckpt.tar"), os.path.join(out, "ckpt.json")
+
+
+def _load_local_good(dest_tar, status_path):
+    if not (os.path.isfile(dest_tar) and os.path.isfile(status_path)):
+        return None, None
+    try:
+        with open(status_path) as f:
+            st = json.load(f)
+        if os.path.getsize(dest_tar) == st["bytes"] and sha256_file(dest_tar) == st["sha256"]:
+            return st.get("step"), st.get("sha256")
+    except (OSError, KeyError, json.JSONDecodeError):
+        pass
+    return None, None
+
+
+def _remote_newest_checkpoint(url, tok, ckpt_dir, retries=3, sleep_fn=time.sleep):
+    clean = ckpt_dir.strip("/")
+    try:
+        _, body, _ = _req_soft(f"{url}/api/contents/{clean}", tok, retries=retries, sleep_fn=sleep_fn)
+    except _NotFoundError:
+        # Check whether the runtime itself is reachable (ckpt_dir may not exist yet)
+        try:
+            _req_soft(f"{url}/api/contents", tok, retries=1, sleep_fn=sleep_fn)
+            return None
+        except _NotFoundError:
+            raise _UnreachableError("HTTP 404")
+    try:
+        listing = json.loads(body)
+    except json.JSONDecodeError:
+        return None
+    cands = []
+    for entry in listing.get("content") or []:
+        if entry.get("type") == "directory":
+            m = _CKPT_RE.match(entry.get("name", ""))
+            if m:
+                cands.append((int(m.group(1)), entry["name"]))
+    cands.sort(reverse=True)
+    for step_num, name in cands:
+        try:
+            _, st_body, _ = _req_soft(
+                f"{url}/files/{clean}/{name}/trainer_state.json", tok,
+                retries=retries, sleep_fn=sleep_fn,
+            )
+            state = json.loads(st_body)
+            return int(state.get("global_step", step_num)), name
+        except (_NotFoundError, json.JSONDecodeError, ValueError, TypeError):
+            continue
+    return None
+
+
+def _remote_status(url, tok, ckpt_dir, retries=3, sleep_fn=time.sleep):
+    clean = ckpt_dir.strip("/")
+    try:
+        _, body, _ = _req_soft(
+            f"{url}/files/{clean}/status.json", tok, retries=retries, sleep_fn=sleep_fn,
+        )
+        return json.loads(body)
+    except (_NotFoundError, json.JSONDecodeError):
+        return {}
+
+
+def _remote_pack_meta(url, tok, remote_dir, retries=3, sleep_fn=time.sleep):
+    clean = remote_dir.strip("/")
+    try:
+        _, body, _ = _req_soft(
+            f"{url}/files/{clean}/ckpt.json", tok, retries=retries, sleep_fn=sleep_fn,
+        )
+        return json.loads(body)
+    except (_NotFoundError, json.JSONDecodeError):
+        return None
+
+
+def _request_remote_pack(url, tok, remote_dir, name, step, pack_timeout, pack_poll,
+                         retries=3, sleep_fn=time.sleep):
+    clean = remote_dir.strip("/")
+    _put_dir_soft(url, tok, clean, retries=retries, sleep_fn=sleep_fn)
+    req = json.dumps({"name": name, "step": step, "requested_at": time.time()}).encode()
+    _put_file_soft(url, tok, f"{clean}/pack_request.json", req, retries=retries, sleep_fn=sleep_fn)
+    deadline = time.monotonic() + max(0.0, pack_timeout)
+    while True:
+        meta = _remote_pack_meta(url, tok, clean, retries=retries, sleep_fn=sleep_fn)
+        if meta is not None and meta.get("step", -1) >= step:
+            return meta
+        if time.monotonic() >= deadline:
+            return None
+        sleep_fn(pack_poll)
+
+
+def _download_verified_atomic(url, tok, remote_dir, dest_tar, status_path, meta,
+                              chunk, workers, retries=3, sleep_fn=time.sleep):
+    out_dir = os.path.dirname(os.path.abspath(dest_tar))
+    os.makedirs(out_dir, exist_ok=True)
+    base = f"{url}/files/{remote_dir.strip('/')}"
+    size = meta["bytes"]
+    tmp_tar = f"{dest_tar}.tmp.{os.getpid()}.{time.monotonic_ns()}"
+    try:
+        with open(tmp_tar, "wb") as f:
+            f.truncate(size)
+        spans = [(o, min(size, o + chunk) - 1) for o in range(0, size, chunk)]
+
+        def get(span):
+            lo, hi = span
+            _, data, _ = _req_soft(
+                f"{base}/ckpt.tar", tok,
+                headers={"Range": f"bytes={lo}-{hi}"},
+                retries=retries, sleep_fn=sleep_fn,
+            )
+            if len(data) != hi - lo + 1:
+                raise _ChecksumError(f"short chunk {lo}-{hi}: {len(data)} bytes")
+            with open(tmp_tar, "r+b") as f:
+                f.seek(lo)
+                f.write(data)
+            return len(data)
+
+        if spans:
+            with ThreadPoolExecutor(workers) as ex:
+                done = sum(ex.map(get, spans))
+        else:
+            done = 0
+        got = sha256_file(tmp_tar)
+        if done != size or got != meta["sha256"]:
+            raise _ChecksumError(f"checksum mismatch ({got[:12]} vs {meta['sha256'][:12]})")
+        os.replace(tmp_tar, dest_tar)
+    except Exception:
+        if os.path.exists(tmp_tar):
+            try:
+                os.remove(tmp_tar)
+            except OSError:
+                pass
+        raise
+
+    st = {
+        "step": meta["step"],
+        "name": meta.get("name", f"checkpoint-{meta['step']}"),
+        "sha256": got,
+        "bytes": size,
+        "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+    tmp_st = f"{status_path}.tmp.{os.getpid()}.{time.monotonic_ns()}"
+    try:
+        with open(tmp_st, "w") as f:
+            json.dump(st, f, indent=2)
+        os.replace(tmp_st, status_path)
+    except Exception:
+        if os.path.exists(tmp_st):
+            try:
+                os.remove(tmp_st)
+            except OSError:
+                pass
+        raise
+    return st
+
+
+def watch(out, interval=15.0, remote_dir="content/ckpt_pack", ckpt_dir="content/ckpt",
+          max_failures=3, pack_timeout=300.0, pack_poll=2.0, chunk=8 << 20, workers=4,
+          retries=3, sleep_fn=time.sleep, max_polls=None):
+    url, tok = conn()
+    _, dest_tar, status_path = _resolve_out_paths(out)
+    last_good_step, last_good_sha = _load_local_good(dest_tar, status_path)
+    consecutive_failures = 0
+    polls = 0
+    try:
+        while True:
+            polls += 1
+            try:
+                newest = _remote_newest_checkpoint(url, tok, ckpt_dir, retries=retries, sleep_fn=sleep_fn)
+                st = _remote_status(url, tok, ckpt_dir, retries=retries, sleep_fn=sleep_fn)
+                meta = _remote_pack_meta(url, tok, remote_dir, retries=retries, sleep_fn=sleep_fn)
+                consecutive_failures = 0
+
+                target_meta = None
+                if newest is not None:
+                    newest_step, newest_name = newest
+                    need_step = last_good_step is None or newest_step > last_good_step
+                    if need_step:
+                        if meta is None or meta.get("step", -1) < newest_step:
+                            print(f"watch: requesting pack for {newest_name} (step {newest_step})", flush=True)
+                            meta = _request_remote_pack(
+                                url, tok, remote_dir, newest_name, newest_step,
+                                pack_timeout=pack_timeout, pack_poll=pack_poll,
+                                retries=retries, sleep_fn=sleep_fn,
+                            )
+                            if meta is None:
+                                print(f"watch: pack timed out for step {newest_step}, will retry", flush=True)
+                        if meta is not None and meta.get("step", -1) >= newest_step:
+                            target_meta = meta
+                    elif meta is not None and meta.get("step") == newest_step and meta.get("sha256") != last_good_sha:
+                        target_meta = meta
+                elif meta is not None and (last_good_step is None or meta.get("step", -1) > last_good_step):
+                    target_meta = meta
+
+                if target_meta is not None:
+                    try:
+                        saved = _download_verified_atomic(
+                            url, tok, remote_dir, dest_tar, status_path, target_meta,
+                            chunk=chunk, workers=workers, retries=retries, sleep_fn=sleep_fn,
+                        )
+                        last_good_step = saved["step"]
+                        last_good_sha = saved["sha256"]
+                        print(
+                            f"watch: saved step {last_good_step} ({saved['bytes']} bytes, "
+                            f"sha256 {last_good_sha[:12]})",
+                            flush=True,
+                        )
+                    except (_ChecksumError, _NotFoundError) as e:
+                        print(
+                            f"watch: download verification failed for step {target_meta.get('step')} "
+                            f"({e}), keeping previous tar (last good step: {last_good_step})",
+                            flush=True,
+                        )
+
+                if st.get("phase") == "done" or st.get("finished") is True:
+                    print(f"watch: training done, exiting cleanly (last good step: {last_good_step})", flush=True)
+                    return {"reason": "done", "last_good_step": last_good_step, "sha256": last_good_sha}
+            except _UnreachableError as e:
+                consecutive_failures += 1
+                print(
+                    f"watch: runtime unreachable ({consecutive_failures}/{max_failures}: {e})",
+                    flush=True,
+                )
+                if consecutive_failures >= max_failures:
+                    print(
+                        f"watch: runtime unreachable {max_failures} times in a row, "
+                        f"exiting cleanly (last good step: {last_good_step})",
+                        flush=True,
+                    )
+                    return {"reason": "unreachable", "last_good_step": last_good_step, "sha256": last_good_sha}
+
+            if max_polls is not None and polls >= max_polls:
+                return {"reason": "max_polls", "last_good_step": last_good_step, "sha256": last_good_sha}
+            sleep_fn(interval * 60.0)
+    except KeyboardInterrupt:
+        print(f"watch: interrupted, exiting cleanly (last good step: {last_good_step})", flush=True)
+        return {"reason": "interrupted", "last_good_step": last_good_step, "sha256": last_good_sha}
+
+
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -163,15 +463,41 @@ def main():
     u = sub.add_parser("upload")
     u.add_argument("--src", required=True)
     u.add_argument("--remote-dir", default="content/ckpt_in")
-    for s in (d, u):
+    w = sub.add_parser("watch")
+    w.add_argument("--out", required=True)
+    w.add_argument("--interval", type=float, default=15.0,
+                   help="polling interval in minutes (default: 15)")
+    w.add_argument("--remote", default="content/ckpt_pack",
+                   help="remote packed checkpoint directory")
+    w.add_argument("--ckpt-dir", default="content/ckpt",
+                   help="remote training checkpoint directory")
+    w.add_argument("--max-failures", type=int, default=3,
+                   help="exit cleanly after N consecutive unreachable polls")
+    w.add_argument("--pack-timeout", type=float, default=300.0,
+                   help="seconds to wait for runtime-side packing")
+    w.add_argument("--pack-poll", type=float, default=2.0,
+                   help="seconds between pack status checks")
+    for s in (d, u, w):
         s.add_argument("--chunk-mb", type=float, default=8)
         s.add_argument("--workers", type=int, default=4)
     a = ap.parse_args()
     chunk = int(a.chunk_mb * (1 << 20))
     if a.cmd == "download":
         download(a.remote, a.out, chunk, a.workers)
-    else:
+    elif a.cmd == "upload":
         upload(a.src, a.remote_dir, chunk, a.workers)
+    else:
+        watch(
+            out=a.out,
+            interval=a.interval,
+            remote_dir=a.remote,
+            ckpt_dir=a.ckpt_dir,
+            max_failures=a.max_failures,
+            pack_timeout=a.pack_timeout,
+            pack_poll=a.pack_poll,
+            chunk=chunk,
+            workers=a.workers,
+        )
 
 
 if __name__ == "__main__":
