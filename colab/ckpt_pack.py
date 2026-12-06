@@ -4,6 +4,7 @@ uploaded one so ``train.py`` resumes from it. Uses only the standard library.
 
     python colab/ckpt_pack.py pack   [--ckpt /content/ckpt] [--out /content/ckpt_pack]
     python colab/ckpt_pack.py unpack [--inbox /content/ckpt_in] [--ckpt /content/ckpt]
+    python colab/ckpt_pack.py watch  [--ckpt /content/ckpt] [--out /content/ckpt_pack] [--poll 5]
 
 pack   -> <out>/ckpt.tar and <out>/ckpt.json {name, bytes, sha256, step}.
           The tar holds the newest checkpoint-N/ (adapter, optimizer, scheduler,
@@ -18,6 +19,7 @@ import hashlib
 import json
 import os
 import tarfile
+import time
 
 
 def sha256_file(path, buf=1 << 22):
@@ -52,9 +54,72 @@ def pack(ckpt, out):
     step = json.load(open(os.path.join(ck, "trainer_state.json")))["global_step"]
     meta = {"name": os.path.basename(ck), "step": step, "bytes": os.path.getsize(tar),
             "sha256": sha256_file(tar)}
-    json.dump(meta, open(os.path.join(out, "ckpt.json"), "w"))
-    print("PACKED", json.dumps(meta))
+    meta_path = os.path.join(out, "ckpt.json")
+    meta_tmp = meta_path + ".part"
+    with open(meta_tmp, "w") as f:
+        json.dump(meta, f)
+    os.replace(meta_tmp, meta_path)
+    print("PACKED", json.dumps(meta), flush=True)
     return meta
+
+
+def pack_if_needed(ckpt, out):
+    """Pack the newest complete checkpoint if it is newer than <out>/ckpt.json."""
+    ck = newest_checkpoint(ckpt)
+    req_path = os.path.join(out, "pack_request.json")
+    if not ck:
+        return None
+    with open(os.path.join(ck, "trainer_state.json")) as f:
+        step = json.load(f)["global_step"]
+    meta_path = os.path.join(out, "ckpt.json")
+    tar_path = os.path.join(out, "ckpt.tar")
+    packed_step = None
+    if os.path.isfile(meta_path) and os.path.isfile(tar_path):
+        try:
+            with open(meta_path) as f:
+                packed_step = json.load(f).get("step")
+        except (OSError, json.JSONDecodeError):
+            packed_step = None
+    if packed_step is not None and packed_step >= step:
+        if os.path.exists(req_path):
+            try:
+                os.remove(req_path)
+            except OSError:
+                pass
+        return None
+    meta = pack(ckpt, out)
+    if os.path.exists(req_path):
+        try:
+            os.remove(req_path)
+        except OSError:
+            pass
+    return meta
+
+
+def _training_done(ckpt):
+    st_path = os.path.join(ckpt, "status.json")
+    if not os.path.isfile(st_path):
+        return False
+    try:
+        with open(st_path) as f:
+            st = json.load(f)
+        return st.get("phase") == "done" or st.get("finished") is True
+    except (OSError, json.JSONDecodeError):
+        return False
+
+
+def watch(ckpt, out, poll=5.0, sleep_fn=time.sleep):
+    """Continuously pack newer checkpoints until training reports done."""
+    try:
+        while True:
+            pack_if_needed(ckpt, out)
+            if _training_done(ckpt):
+                pack_if_needed(ckpt, out)
+                print("WATCH_PACK_DONE", flush=True)
+                return
+            sleep_fn(poll)
+    except KeyboardInterrupt:
+        print("WATCH_PACK_STOPPED", flush=True)
 
 
 def unpack(inbox, ckpt):
@@ -87,12 +152,18 @@ def unpack(inbox, ckpt):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["pack", "unpack"])
+    ap.add_argument("cmd", choices=["pack", "unpack", "watch"])
     ap.add_argument("--ckpt", default="/content/ckpt")
     ap.add_argument("--out", default="/content/ckpt_pack")
     ap.add_argument("--inbox", default="/content/ckpt_in")
+    ap.add_argument("--poll", type=float, default=5.0)
     a = ap.parse_args()
-    pack(a.ckpt, a.out) if a.cmd == "pack" else unpack(a.inbox, a.ckpt)
+    if a.cmd == "pack":
+        pack(a.ckpt, a.out)
+    elif a.cmd == "unpack":
+        unpack(a.inbox, a.ckpt)
+    else:
+        watch(a.ckpt, a.out, poll=a.poll)
 
 
 if __name__ == "__main__":
